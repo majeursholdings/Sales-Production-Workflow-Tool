@@ -546,6 +546,7 @@ export async function saveTradeTiersAction(
 		pricing: true,
 	});
 	revalidateSettings(true);
+	revalidatePath("/clients");
 	return { ok: true };
 }
 

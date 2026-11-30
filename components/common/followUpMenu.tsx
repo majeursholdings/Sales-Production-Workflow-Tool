@@ -16,6 +16,7 @@ export default function FollowUpMenu({
 	phoneLabel,
 	subject,
 	message,
+	emailBody,
 	open,
 	onFollowed,
 	size = "sm",
@@ -29,6 +30,8 @@ export default function FollowUpMenu({
 	phoneLabel?: string;
 	subject: string;
 	message: string;
+	/** Optional email body (defaults to `message`); used for mailto links so signatures carry through. */
+	emailBody?: string;
 	/** An extra "Open quote"-style item at the end. */
 	open?: { label: string; onSelect: () => void };
 	onFollowed?: () => void;
@@ -38,6 +41,7 @@ export default function FollowUpMenu({
 		action();
 		onFollowed?.();
 	};
+	const bodyText = emailBody ?? message;
 
 	return (
 		<Menu
@@ -55,7 +59,7 @@ export default function FollowUpMenu({
 				<MenuItem
 					onSelect={go(() =>
 						window.location.assign(
-							`mailto:${email}?subject=${encodeURIComponent(subject)}`,
+							`mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText)}`,
 						),
 					)}
 				>

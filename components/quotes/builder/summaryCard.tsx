@@ -42,7 +42,7 @@ export default function SummaryCard({
 	currency: Currency;
 	rates: BuilderRates;
 }) {
-	const m = (n: number) => formatMoney(n, currency, rates.usdRate);
+	const m = (n: number) => formatMoney(n, currency, rates.usdRate, rates.usdRounding);
 	const usd = rates.usdRate.toLocaleString("en-NG");
 	return (
 		<Card className="gap-2">
@@ -72,7 +72,11 @@ export default function SummaryCard({
 			{pricing.discountPercent > 0 && (
 				<Row
 					accent
-					label={`Discount (${pricing.discountPercent}%)`}
+					label={
+						pricing.isTradeDiscount
+							? `Trade discount (${pricing.discountPercent}%)`
+							: `Discount (${pricing.discountPercent}%)`
+					}
 					value={`− ${m(pricing.discount)}`}
 				/>
 			)}
@@ -87,7 +91,7 @@ export default function SummaryCard({
 			<p className="text-small text-fg-tertiary">
 				{currency === "USD"
 					? `Shown at today’s rate (₦${usd} = $1). The rate locks when the quote is sent.`
-					: `≈ ${formatMoney(pricing.total, "USD", rates.usdRate)} at today’s rate (₦${usd} = $1).`}
+					: `≈ ${formatMoney(pricing.total, "USD", rates.usdRate, rates.usdRounding)} at today’s rate (₦${usd} = $1).`}
 			</p>
 			<div className="mt-1 flex flex-col gap-1 rounded-md bg-accent-subtle p-3">
 				<div className="flex justify-between gap-3 font-bold text-accent-fg">

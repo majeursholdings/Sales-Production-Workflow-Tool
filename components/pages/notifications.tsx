@@ -1,29 +1,8 @@
-import PageTitle from "@/components/layout/pageTitle";
-import PageWrapper from "@/components/layout/pageWrapper";
-import { Button, LinkButton } from "@/components/common/buttons";
-import { Settings } from "lucide-react";
+import dayjs from "dayjs";
+import NotificationsFeed from "@/components/notifications/notificationsFeed";
+import { getNotifications } from "@/lib/data/notifications";
 
-export default function NotificationsPage() {
-	return (
-		<PageWrapper>
-			<PageTitle
-				pageTitle="Notifications"
-				pageDescription="Alerts and updates that need your attention."
-				actions={
-					<>
-						<Button disabled>Mark all as read</Button>
-						<LinkButton
-							href="/settings/notifications"
-							variant="ghost"
-							icon
-							aria-label="Notification settings"
-							title="Notification settings"
-						>
-							<Settings />
-						</LinkButton>
-					</>
-				}
-			/>
-		</PageWrapper>
-	);
+export default async function NotificationsPage() {
+	const items = await getNotifications();
+	return <NotificationsFeed initialItems={items} now={dayjs().format("YYYY-MM-DDTHH:mm:ss")} />;
 }

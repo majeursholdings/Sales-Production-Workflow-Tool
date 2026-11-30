@@ -1,5 +1,14 @@
 import dayjs from "dayjs";
+import {
+	DISCOUNT_WHO,
+	ROUNDING_OPTIONS,
+	parseTradeTiers,
+	type DollarRate,
+	type GeneralDiscount,
+} from "@/lib/companySettings";
+import { getCompanyConfig, getPricingRulesRow } from "@/lib/data/companySettings";
 import { getFurnitureCatalog, getOtherCostOptions } from "@/lib/data/furnitureTypes";
+import { getProfileSettings } from "@/lib/profileSettings";
 import {
 	DEPOSIT_RATE,
 	MAX_GENERAL_DISCOUNT,
@@ -15,21 +24,29 @@ import {
 	type QuoteHeader,
 } from "@/lib/quoteBuilder";
 import { VAT_RATE } from "@/lib/quotes";
-import { getCompanyConfig, getPricingRulesRow } from "@/lib/data/companySettings";
 import { createClient } from "@/utils/supabase/server";
 
 type QuoteRules = Omit<BuilderRates, "contingency" | "overheadPerLabourHour">;
 
-/** VAT, deposit, validity, discount limit and USD rate from `public.pricing_rules` (cached). */
+/** VAT, deposit, validity, discount limit/who, trade tiers and USD rate/rounding from `public.pricing_rules` (cached). */
 export async function getQuoteRules(): Promise<QuoteRules> {
 	const data = await getPricingRulesRow();
+	const usdRounding =
+		ROUNDING_OPTIONS.find((o) => o.value === data.usd_rounding)?.value ??
+		("1" as DollarRate["rounding"]);
+	const generalDiscountWho =
+		DISCOUNT_WHO.find((o) => o.value === data.general_discount_who)?.value ??
+		("care-and-sales" as GeneralDiscount["who"]);
 
 	return {
 		vatRate: Number(data.vat_rate ?? VAT_RATE),
 		depositRate: Number(data.deposit_rate ?? DEPOSIT_RATE),
 		validDays: Number(data.quote_validity_days ?? VALID_DAYS),
 		maxDiscount: Number(data.max_general_discount_percent ?? MAX_GENERAL_DISCOUNT),
+		generalDiscountWho,
+		tradeTiers: parseTradeTiers(data.trade_tiers),
 		usdRate: Number(data.usd_exchange_rate ?? USD_RATE),
+		usdRounding,
 	};
 }
 
@@ -75,10 +92,12 @@ export const headerFor = (number: string, validDays: number, issued = dayjs()): 
 });
 
 export async function getQuoteBuilderSetup(): Promise<QuoteBuilderSetup> {
-	const [{ catalog, rates }, costItems, number] = await Promise.all([
+	const [{ catalog, rates }, costItems, number, config, profile] = await Promise.all([
 		getBuilderCatalog(),
 		getOtherCostOptions(),
 		getNextQuoteNumber(),
+		getCompanyConfig(),
+		getProfileSettings(),
 	]);
 	return {
 		catalog,
@@ -91,5 +110,12 @@ export async function getQuoteBuilderSetup(): Promise<QuoteBuilderSetup> {
 			amount: c.amount,
 		})),
 		header: headerFor(number, rates.validDays),
+		company: {
+			details: config.details,
+			bank: config.bank,
+			terms: config.terms,
+			sending: config.sending,
+		},
+		emailSignature: profile.emailSignature,
 	};
 }

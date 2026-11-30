@@ -4,11 +4,17 @@ import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith } from "@/lib/actionResult";
+import { appUrl } from "@/lib/appUrl";
 import type { Client } from "@/lib/clients";
+import { canGiveGeneralDiscount, fillMessageTemplate } from "@/lib/companySettings";
 import { formatNaira } from "@/lib/currency";
 import { getCompanyConfig } from "@/lib/data/companySettings";
 import { getBuilderCatalog, getNextQuoteNumber } from "@/lib/data/quoteBuilder";
-import { clientLines, priceQuote, quoteDateLabel } from "@/lib/quoteBuilder";
+import { formatSender, sendEmail } from "@/lib/email/mailer";
+import { quoteClientEmail } from "@/lib/email/templates";
+import { notifyUser } from "@/lib/notifications";
+import { getProfileSettings } from "@/lib/profileSettings";
+import { clientLines, formatMoney, priceQuote, quoteDateLabel, ratePercent } from "@/lib/quoteBuilder";
 import { requirePermission, requireRouteAccess } from "@/lib/session";
 import { createClient } from "@/utils/supabase/server";
 
@@ -46,7 +52,7 @@ export async function recordQuoteDepositAction(
 
 	const { data: quote, error: fetchError } = await supabase
 		.from("quotes")
-		.select("id, status, client_id")
+		.select("id, status, client_id, client_name, created_by")
 		.eq("quote_number", quoteNumber)
 		.single();
 
@@ -97,12 +103,24 @@ export async function recordQuoteDepositAction(
 			old_values: { status: quote.status },
 			new_values: { status: "paid", amount, reference, invoice: invoiceNumber },
 		}),
+		quote.created_by && quote.created_by !== actor.id
+			? notifyUser({
+					userId: quote.created_by as string,
+					eventId: "deposit_recorded",
+					title: `Deposit recorded on ${quoteNumber}`,
+					body: `${actor.name} recorded ${formatNaira(amount)} for ${quote.client_name} (invoice ${invoiceNumber as string}).`,
+					href: `/quotes/${quoteNumber}`,
+					entityType: "quote",
+					entityId: quoteNumber,
+				})
+			: null,
 	]);
 
 	revalidatePath("/quotes");
 	revalidatePath(`/quotes/${quoteNumber}`);
 	revalidatePath("/invoices", "layout");
 	revalidatePath("/finance");
+	revalidatePath("/clients");
 	revalidatePath("/");
 	return { ok: true };
 }
@@ -250,6 +268,13 @@ const builderSchema = z.object({
 	discount: z.number().min(0),
 	discountReason: z.string().trim().default(""),
 	currency: z.enum(["NGN", "USD"]),
+	delivery: z
+		.object({
+			toEmail: z.string().trim().default(""),
+			cc: z.string().trim().default(""),
+			message: z.string().trim().max(4000).default(""),
+		})
+		.optional(),
 });
 
 export type BuilderQuoteInput = z.input<typeof builderSchema>;
@@ -258,6 +283,9 @@ export type SavedBuilderQuote = {
 	issued: string;
 	validUntil: string;
 	status: "draft" | "sent";
+	emailSent?: boolean;
+	emailError?: string;
+	whatsappUrl?: string;
 };
 
 /**
@@ -279,7 +307,7 @@ export async function saveBuilderQuoteAction(
 	const supabase = await createClient();
 	const { data: clientRow, error: clientError } = await supabase
 		.from("clients")
-		.select("id, name, client_type")
+		.select("id, name, client_type, trade_tier, email, phone, phone_key")
 		.eq("id", input.clientId)
 		.maybeSingle();
 	if (clientError) return fail(clientError.message);
@@ -287,6 +315,9 @@ export async function saveBuilderQuoteAction(
 
 	const { catalog, rates } = await getBuilderCatalog();
 	const isTrade = clientRow.client_type === "Trade";
+	if (!isTrade && input.discount > 0 && !canGiveGeneralDiscount(actor.roleKey, rates.generalDiscountWho)) {
+		return fail("Your role isn't allowed to add a general discount. Check Settings → Trade program.");
+	}
 	if (!isTrade && input.discount > rates.maxDiscount) {
 		return fail(`The general discount can be at most ${rates.maxDiscount}%.`);
 	}
@@ -296,13 +327,16 @@ export async function saveBuilderQuoteAction(
 
 	const pricing = priceQuote(
 		{
-			client: { type: isTrade ? "Trade" : "Individual" } as Client,
+			client: {
+				type: isTrade ? "Trade" : "Individual",
+				tier: clientRow.trade_tier ?? "",
+			} as Client,
 			items: input.items,
 			qty: input.qty,
 			removedParts: input.removedParts,
 			hours: input.hours,
 			projectCosts: input.projectCosts,
-			discount: input.discount,
+			discount: isTrade ? 0 : input.discount,
 		},
 		catalog,
 		rates,
@@ -411,7 +445,9 @@ export async function saveBuilderQuoteAction(
 		`by ${actor.name}`,
 		formatNaira(pricing.total),
 		pricing.discountPercent > 0
-			? `${pricing.discountPercent}% discount: ${input.discountReason}`
+			? pricing.isTradeDiscount
+				? `${pricing.discountPercent}% trade tier discount`
+				: `${pricing.discountPercent}% discount: ${input.discountReason}`
 			: null,
 	]
 		.filter(Boolean)
@@ -440,6 +476,85 @@ export async function saveBuilderQuoteAction(
 		}),
 	]);
 
+	let emailSent = false;
+	let emailError: string | undefined;
+	let whatsappUrl: string | undefined;
+
+	if (send) {
+		const [company, profile, baseUrl] = await Promise.all([
+			getCompanyConfig(),
+			getProfileSettings(),
+			appUrl(),
+		]);
+		const quoteLink = `${baseUrl}/quotes/${quoteNumber}`;
+		const validUntilLabel = quoteDateLabel(fields.valid_until);
+		const firstName = clientRow.name.trim().split(/\s+/)[0] || clientRow.name;
+		const templateValues = {
+			"client first name": firstName,
+			"quote number": quoteNumber,
+			"valid until": validUntilLabel,
+			"prepared by": actor.name,
+			link: quoteLink,
+		};
+
+		const digits = (clientRow.phone_key ?? clientRow.phone ?? "").replace(/\D/g, "");
+		if (digits) {
+			const waText = fillMessageTemplate(company.sending.whatsappMessage, templateValues);
+			whatsappUrl = `https://wa.me/${digits}?text=${encodeURIComponent(waText)}`;
+		}
+
+		const toEmail = input.delivery?.toEmail?.trim() || clientRow.email?.trim() || "";
+		if (toEmail && z.email().safeParse(toEmail).success) {
+			const ccList = (input.delivery?.cc ?? "")
+				.split(/[,;]+/)
+				.map((s) => s.trim())
+				.filter((s) => s && z.email().safeParse(s).success);
+			const rawMessage =
+				input.delivery?.message?.trim() ||
+				fillMessageTemplate(company.sending.quoteEmail, templateValues);
+			const m = (n: number) => formatMoney(n, input.currency, rates.usdRate, rates.usdRounding);
+			const res = await sendEmail(
+				quoteClientEmail({
+					to: toEmail,
+					from: formatSender(company.sending.senderName, company.sending.fromEmail),
+					replyTo: actor.email,
+					cc: ccList,
+					quoteNumber,
+					validUntil: validUntilLabel,
+					currency: input.currency,
+					message: rawMessage,
+					lines: lines.map((l) => ({
+						name: l.name,
+						qty: l.qty,
+						amountFormatted: m(l.unitPrice * l.qty),
+					})),
+					subtotalFormatted: m(pricing.subtotal),
+					vatLabel: `VAT (${ratePercent(rates.vatRate)})`,
+					vatFormatted: m(pricing.vat),
+					totalFormatted: m(pricing.total),
+					depositLabel: `Deposit due (${ratePercent(rates.depositRate)})`,
+					depositFormatted: m(pricing.deposit),
+					company: company.details,
+					bank: company.bank,
+					quoteTerms: company.terms.quoteTerms,
+					signature: profile.emailSignature,
+				}),
+			);
+			emailSent = res.ok;
+			if (res.ok) {
+				await supabase.from("quote_activity").insert({
+					quote_id: quoteId,
+					actor_id: actor.id,
+					when_label: now.format("D MMM YYYY, HH:mm"),
+					what: `Quote emailed to ${toEmail}`,
+					detail: ccList.length ? `CC: ${ccList.join(", ")}` : `by ${actor.name}`,
+				});
+			} else {
+				emailError = res.message;
+			}
+		}
+	}
+
 	revalidatePath("/quotes");
 	revalidatePath(`/quotes/${quoteNumber}`);
 	revalidatePath("/quotes/new", "layout");
@@ -450,6 +565,9 @@ export async function saveBuilderQuoteAction(
 			issued: quoteDateLabel(now),
 			validUntil: quoteDateLabel(fields.valid_until),
 			status,
+			emailSent,
+			emailError,
+			whatsappUrl,
 		},
 	};
 }

@@ -1,6 +1,6 @@
 import Image from "next/image";
 import { Table } from "@/components/tables";
-import type { BankDetails } from "@/lib/companySettings";
+import type { BankDetails, CompanyDetails } from "@/lib/companySettings";
 import { formatNaira } from "@/lib/currency";
 import { issuedLabel, type InvoiceDetail } from "@/lib/invoices";
 
@@ -8,11 +8,14 @@ import { issuedLabel, type InvoiceDetail } from "@/lib/invoices";
 export default function InvoiceDocument({
 	detail,
 	balance,
+	company,
 	bank,
 	footer,
 }: {
 	detail: InvoiceDetail;
 	balance: number;
+	/** From Settings → Company details. */
+	company: CompanyDetails;
 	/** From Settings → Bank & terms. */
 	bank: BankDetails;
 	footer: string;
@@ -21,6 +24,15 @@ export default function InvoiceDocument({
 	const { payments } = invoice;
 	// VAT is whatever takes the frozen subtotal to the frozen total, so the figures always add up
 	const vat = invoice.total - sub;
+	const brandName = company.tradingName || "Majeurs";
+	const legalBits = [
+		company.registeredName && company.registeredName !== company.tradingName
+			? company.registeredName
+			: null,
+		company.rcNumber ? `RC ${company.rcNumber.replace(/^RC\s*/i, "")}` : null,
+		company.tin ? `TIN ${company.tin.replace(/^TIN\s*/i, "")}` : null,
+	].filter(Boolean);
+	const contactBits = [company.address, company.phone, company.website].filter(Boolean);
 
 	return (
 		<article
@@ -28,22 +40,40 @@ export default function InvoiceDocument({
 			className="flex flex-col gap-8 rounded-md border border-line bg-surface p-6 text-body text-fg md:p-10"
 		>
 			<header className="flex flex-wrap justify-between gap-4">
-				<span>
-					<Image
-						src="/majeurs-logo-black.png"
-						alt="Majeurs"
-						width={180}
-						height={28}
-						className="dark:hidden"
-					/>
-					<Image
-						src="/majeurs-logo-white.png"
-						alt="Majeurs"
-						width={180}
-						height={28}
-						className="hidden dark:block"
-					/>
-				</span>
+				<div className="flex flex-col gap-1.5">
+					{company.logoUrl ? (
+						<Image
+							src={company.logoUrl}
+							alt={brandName}
+							width={180}
+							height={36}
+							unoptimized
+							className="h-9 w-auto max-w-45 object-contain object-left"
+						/>
+					) : (
+						<span>
+							<Image
+								src="/majeurs-logo-black.png"
+								alt={brandName}
+								width={180}
+								height={28}
+								className="dark:hidden"
+							/>
+							<Image
+								src="/majeurs-logo-white.png"
+								alt={brandName}
+								width={180}
+								height={28}
+								className="hidden dark:block"
+							/>
+						</span>
+					)}
+					{contactBits.length > 0 && (
+						<span className="text-small text-fg-secondary">
+							{contactBits.join(" · ")}
+						</span>
+					)}
+				</div>
 				<div className="flex flex-col gap-1 sm:items-end sm:text-end">
 					<span className="text-overline font-bold tracking-[0.06em] text-accent-fg uppercase">
 						Invoice
@@ -154,9 +184,14 @@ export default function InvoiceDocument({
 				</dl>
 			</div>
 
-			<footer className="border-t border-line pt-5 text-small text-fg-secondary">
-				{footer ||
-					"The balance is due before delivery. Delivery is scheduled once production is complete."}
+			<footer className="flex flex-col gap-1.5 border-t border-line pt-5 text-small text-fg-secondary">
+				<span>
+					{footer ||
+						"The balance is due before delivery. Delivery is scheduled once production is complete."}
+				</span>
+				{legalBits.length > 0 && (
+					<span className="text-fg-tertiary">{legalBits.join(" · ")}</span>
+				)}
 			</footer>
 		</article>
 	);

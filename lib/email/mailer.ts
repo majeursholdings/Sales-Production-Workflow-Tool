@@ -12,8 +12,31 @@ import { createAdminClient } from "@/utils/supabase/admin";
  *   EMAIL_FROM    e.g. "Majeurs <no-reply@majeursholdings.com>"
  */
 
-export type Email = { to: string; subject: string; html: string; text: string };
+export type Email = {
+	to: string;
+	subject: string;
+	html: string;
+	text: string;
+	/** Overrides EMAIL_FROM when Settings → Email & WhatsApp configures a sender. */
+	from?: string;
+	/** Replies go to the staff member who prepared the quote/invoice. */
+	replyTo?: string;
+	cc?: string | string[];
+};
 export type SendResult = { ok: true } | { ok: false; message: string };
+
+/** Builds a safe "Sender Name <email>" header from Settings → Email & WhatsApp, falling back to EMAIL_FROM. */
+export function formatSender(senderName: string, fromEmail: string): string | undefined {
+	const email = fromEmail.trim();
+	const name = senderName.trim().replace(/[\r\n"]/g, "");
+	if (email) return name ? `"${name}" <${email}>` : email;
+	const fallback = process.env.EMAIL_FROM?.trim();
+	if (!fallback) return undefined;
+	if (!name) return fallback;
+	const match = fallback.match(/<([^>]+)>/);
+	const fallbackEmail = match ? match[1].trim() : fallback;
+	return `"${name}" <${fallbackEmail}>`;
+}
 
 let transporter: Transporter | null = null;
 
@@ -40,7 +63,10 @@ function transport(): Transporter {
 /** Sends one email. Never throws: a failure comes back as a message to show. */
 export async function sendEmail(email: Email): Promise<SendResult> {
 	try {
-		await transport().sendMail({ from: process.env.EMAIL_FROM, ...email });
+		await transport().sendMail({
+			...email,
+			from: email.from || process.env.EMAIL_FROM,
+		});
 		return { ok: true };
 	} catch (error) {
 		console.error("Email failed", error);

@@ -12,6 +12,7 @@ import { ConfirmDialog } from "@/components/common/modal";
 import { Input, Select } from "@/components/forms/input";
 import PageWrapper from "@/components/layout/pageWrapper";
 import { Table } from "@/components/tables";
+import { DISCOUNT_WHO } from "@/lib/companySettings";
 import { cn } from "@/lib/cn";
 import {
 	formatMoney,
@@ -43,17 +44,23 @@ function BreakdownRow({ label, value, bold }: { label: string; value: string; bo
 export default function ItemsStep({
 	createdBy,
 	setup,
+	canGiveDiscount,
 }: {
 	createdBy: string;
 	setup: QuoteBuilderSetup;
+	canGiveDiscount: boolean;
 }) {
 	const router = useRouter();
 	const draft = useQuoteDraft();
 	const { catalog, rates, projectCostOptions } = setup;
-	const pricing = priceQuote(draft, catalog, rates);
+	const pricing = priceQuote(
+		canGiveDiscount ? draft : { ...draft, discount: 0 },
+		catalog,
+		rates,
+	);
 	const { client, currency } = draft;
 	const isTrade = client?.type === "Trade";
-	const money = (n: number) => formatMoney(n, currency, rates.usdRate);
+	const money = (n: number) => formatMoney(n, currency, rates.usdRate, rates.usdRounding);
 	const { save, saving } = useSaveQuote();
 	const blocked = cannotSave(draft);
 	const [adding, setAdding] = useState(false);
@@ -603,10 +610,19 @@ export default function ItemsStep({
 								</span>
 								<span className="text-small text-fg-tertiary">
 									{client?.company || client?.name} gets its trade tier discount
-									only. The general discount can&apos;t be added on top for trade
-									clients.
+									on furniture lines before VAT. The general discount can&apos;t
+									be added on top for trade clients.
 								</span>
 							</div>
+						) : !canGiveDiscount ? (
+							<p className="text-small text-fg-tertiary">
+								General discounts are limited to{" "}
+								{(
+									DISCOUNT_WHO.find((w) => w.value === rates.generalDiscountWho)
+										?.label ?? "MD and GM only"
+								).toLowerCase()}{" "}
+								in Settings.
+							</p>
 						) : (
 							<>
 								<span className="inline-flex items-center gap-3">

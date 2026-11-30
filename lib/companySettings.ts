@@ -1,6 +1,6 @@
 import dayjs from "dayjs";
 import { parseAddress, type PostalAddress } from "@/lib/address";
-import { CONFIDENCE_THRESHOLD } from "@/lib/costRequests";
+import type { AppRole } from "@/lib/roles";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -167,7 +167,7 @@ export const DEFAULT_TIERS: TradeTier[] = [
 ];
 
 export const DEFAULT_AGENT_RULES: AgentRules = {
-	threshold: CONFIDENCE_THRESHOLD,
+	threshold: 85,
 	directToQuote: true,
 	lowStockToProcurement: false,
 	suggestSubstitutes: true,
@@ -218,4 +218,49 @@ export function parseCompanyAddresses(raw: unknown): CompanyAddress[] {
 			name: String(a?.name ?? "").trim(),
 		}))
 		.filter((a) => a.id && a.name);
+}
+
+/** Whether `role` is allowed to apply a general discount under Settings → Trade program. */
+export function canGiveGeneralDiscount(role: AppRole, who: GeneralDiscount["who"]): boolean {
+	if (role === "md" || role === "gm") return true;
+	if (who === "sales") return role === "sales";
+	if (who === "care-and-sales") return role === "sales" || role === "customer_care";
+	return false;
+}
+
+/** Rounds a US dollar figure using Settings → Tax & currency's rounding rule. */
+export function roundUsd(usd: number, rounding: DollarRate["rounding"] = "1"): number {
+	if (!Number.isFinite(usd)) return 0;
+	if (rounding === "0.01") return Math.round(usd * 100) / 100;
+	if (rounding === "5") return Math.round(usd / 5) * 5;
+	return Math.round(usd);
+}
+
+/**
+ * Resolves a trade client's discount percentage from their tier label
+ * (e.g. "Silver · 5% off") against the live trade tiers from Settings.
+ */
+export function tradeDiscountPercentOf(
+	tierLabel: string | null | undefined,
+	tiers: readonly TradeTier[] = [],
+): number {
+	const raw = (tierLabel ?? "").trim();
+	if (!raw) return 0;
+	const name = raw.split("·")[0]?.trim().toLowerCase();
+	if (!name || name === "starter") return 0;
+	const matched = tiers.find((t) => t.name.toLowerCase() === name);
+	if (matched) return matched.discountPercent;
+	const pctMatch = raw.match(/(\d+(?:\.\d+)?)\s*%/);
+	return pctMatch ? Number(pctMatch[1]) : 0;
+}
+
+/** Fills `{client first name}`, `{quote number}`, etc. in a Settings → Email & WhatsApp template. */
+export function fillMessageTemplate(
+	template: string,
+	values: Partial<Record<(typeof MESSAGE_PLACEHOLDERS)[number], string>>,
+): string {
+	return template.replace(/\{([^}]+)\}/g, (match, key: string) => {
+		const normalized = key.trim().toLowerCase() as (typeof MESSAGE_PLACEHOLDERS)[number];
+		return normalized in values ? (values[normalized] ?? "") : match;
+	});
 }

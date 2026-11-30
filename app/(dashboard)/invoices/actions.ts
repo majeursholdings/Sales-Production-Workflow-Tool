@@ -4,6 +4,14 @@ import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
+import { formatNaira } from "@/lib/currency";
+import { getCompanyConfig } from "@/lib/data/companySettings";
+import { getInvoiceDetail } from "@/lib/data/invoices";
+import { formatSender, sendEmail } from "@/lib/email/mailer";
+import { invoiceClientEmail } from "@/lib/email/templates";
+import { balanceOf } from "@/lib/invoices";
+import { getProfileSettings } from "@/lib/profileSettings";
+import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const paymentSchema = z.object({
@@ -49,6 +57,93 @@ export async function recordInvoicePaymentAction(
 
 	revalidatePath("/invoices", "layout");
 	revalidatePath("/finance");
+	revalidatePath("/clients");
 	revalidatePath("/");
 	return { ok: true, data: { balance } };
+}
+
+/**
+ * Emails an invoice to the client using Settings → Email & WhatsApp (sender,
+ * Accounting CC toggle) and the sender's email signature from Settings → Profile.
+ */
+export async function sendInvoiceEmailAction(
+	invoiceNumber: string,
+): Promise<ActionResult<{ to: string; ccCount: number }>> {
+	const actor = await userWith("invoices.send");
+	if (!actor) return fail("You don't have permission to email invoices.");
+
+	const [detail, company, profile] = await Promise.all([
+		getInvoiceDetail(invoiceNumber),
+		getCompanyConfig(),
+		getProfileSettings(),
+	]);
+	if (!detail) return fail("Invoice not found.");
+
+	const to = detail.billTo.email.trim();
+	if (!to || !z.email().safeParse(to).success) {
+		return fail("This client doesn't have a valid email address.");
+	}
+
+	let cc: string[] = [];
+	if (company.sending.ccAccountingOnInvoices && hasAdminClient()) {
+		const admin = createAdminClient();
+		const { data: accountingRoles } = await admin
+			.from("user_roles")
+			.select("user_id")
+			.eq("role", "accounting");
+		const ids = (accountingRoles ?? []).map((r) => r.user_id as string);
+		if (ids.length > 0) {
+			const { data: profiles } = await admin
+				.from("profiles")
+				.select("email")
+				.in("id", ids)
+				.eq("is_active", true);
+			cc = (profiles ?? [])
+				.map((p) => String(p.email ?? "").trim())
+				.filter((e) => e && e.toLowerCase() !== to.toLowerCase());
+		}
+	}
+
+	const { invoice, lines, subtotal, vatRate } = detail;
+	const vat = invoice.total - subtotal;
+	const balance = balanceOf(invoice);
+	const paid = Math.max(0, invoice.total - balance);
+
+	const res = await sendEmail(
+		invoiceClientEmail({
+			to,
+			from: formatSender(company.sending.senderName, company.sending.fromEmail),
+			replyTo: actor.email,
+			cc,
+			invoiceNumber: invoice.id,
+			quoteRef: `Quote ${invoice.quoteNumber} v${invoice.quoteVersion}`,
+			lines: lines.map((l) => ({
+				name: l.name,
+				qty: l.qty,
+				amountFormatted: formatNaira(l.qty * l.unit),
+			})),
+			subtotalFormatted: formatNaira(subtotal),
+			vatLabel: `VAT (${+(vatRate * 100).toFixed(2)}%)`,
+			vatFormatted: formatNaira(vat),
+			totalFormatted: formatNaira(invoice.total),
+			paidFormatted: formatNaira(paid),
+			balanceFormatted: formatNaira(balance),
+			company: company.details,
+			bank: company.bank,
+			invoiceFooter: company.terms.invoiceFooter,
+			signature: profile.emailSignature,
+		}),
+	);
+	if (!res.ok) return res;
+
+	const supabase = await createClient();
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "invoice.emailed",
+		entity_type: "invoice",
+		entity_id: invoice.id,
+		new_values: { to, cc },
+	});
+
+	return { ok: true, data: { to, ccCount: cc.length } };
 }

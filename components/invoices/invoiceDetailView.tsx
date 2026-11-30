@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransition } from "react";
 import Link from "next/link";
 import dayjs from "dayjs";
 import { Download, Send } from "lucide-react";
@@ -10,7 +11,10 @@ import { Button } from "@/components/common/buttons";
 import PageTitle from "@/components/layout/pageTitle";
 import PageWrapper from "@/components/layout/pageWrapper";
 import { formatNaira } from "@/lib/currency";
-import { recordInvoicePaymentAction } from "@/app/(dashboard)/invoices/actions";
+import {
+	recordInvoicePaymentAction,
+	sendInvoiceEmailAction,
+} from "@/app/(dashboard)/invoices/actions";
 import {
 	INVOICE_STATUS,
 	balanceOf,
@@ -18,7 +22,7 @@ import {
 	statusOf,
 	type InvoiceDetail,
 } from "@/lib/invoices";
-import type { BankDetails } from "@/lib/companySettings";
+import type { BankDetails, CompanyDetails } from "@/lib/companySettings";
 import InvoiceDocument from "./invoiceDocument";
 import RecordPaymentForm, { type PaymentInput } from "./recordPaymentForm";
 
@@ -34,7 +38,9 @@ export default function InvoiceDetailView({
 	detail,
 	others,
 	canRecordPayment,
+	canSendInvoice,
 	today,
+	company,
 	bank,
 	footer,
 }: {
@@ -42,15 +48,33 @@ export default function InvoiceDetailView({
 	/** The other invoices, for the "Other invoices" list. */
 	others: { id: string; client: string; status: "part" | "paid" }[];
 	canRecordPayment: boolean;
+	canSendInvoice: boolean;
 	/** YYYY-MM-DD, the latest date a payment can be recorded for. */
 	today: string;
+	company: CompanyDetails;
 	bank: BankDetails;
 	footer: string;
 }) {
+	const [sending, startSending] = useTransition();
 	const { invoice, billTo } = detail;
 	const { payments } = invoice;
 	const balance = balanceOf(invoice);
 	const status = INVOICE_STATUS[statusOf(invoice)];
+
+	const sendInvoice = () => {
+		startSending(async () => {
+			const res = await sendInvoiceEmailAction(invoice.id);
+			if (!res.ok) {
+				toast.error(res.message);
+				return;
+			}
+			toast.success(
+				res.data.ccCount > 0
+					? `Invoice emailed to ${res.data.to} (Accounting copied).`
+					: `Invoice emailed to ${res.data.to}.`,
+			);
+		});
+	};
 
 	const recordPayment = async (values: PaymentInput) => {
 		const result = await recordInvoicePaymentAction(invoice.id, values);
@@ -85,15 +109,18 @@ export default function InvoiceDetailView({
 							Download PDF
 						</Button>
 						<Button
-							disabled
+							disabled={!canSendInvoice || !billTo.email || sending}
 							title={
-								billTo.email
-									? "Emailing invoices isn't connected yet"
-									: "This client has no email address"
+								!billTo.email
+									? "This client has no email address"
+									: !canSendInvoice
+										? "You don't have permission to email invoices"
+										: `Email ${invoice.id} to ${billTo.email}`
 							}
+							onClick={sendInvoice}
 						>
 							<Send />
-							Email to client
+							{sending ? "Sending…" : "Email to client"}
 						</Button>
 					</>
 				}
@@ -104,6 +131,7 @@ export default function InvoiceDetailView({
 					<InvoiceDocument
 						detail={detail}
 						balance={balance}
+						company={company}
 						bank={bank}
 						footer={footer}
 					/>

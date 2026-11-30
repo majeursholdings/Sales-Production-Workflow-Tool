@@ -130,7 +130,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 		role: ROLE_LABELS[rawRole],
 		isActive: state.active,
 		lockoutReview: state.lockoutReview,
-		unreadNotificationsCount: 0,
+		unreadNotificationsCount: state.unreadNotificationsCount,
 	};
 });
 

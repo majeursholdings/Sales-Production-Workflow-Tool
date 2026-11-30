@@ -1,4 +1,15 @@
 import dayjs from "dayjs";
+import {
+	roundUsd,
+	tradeDiscountPercentOf,
+	type BankDetails,
+	type CompanyDetails,
+	type DocumentTerms,
+	type DollarRate,
+	type GeneralDiscount,
+	type SendingSettings,
+	type TradeTier,
+} from "@/lib/companySettings";
 import { DEFAULT_CURRENCY_SYMBOL } from "@/lib/currency";
 import type { Client } from "@/lib/clients";
 import type { FurnitureCatalog } from "@/lib/furnitureTypes";
@@ -25,8 +36,14 @@ export type BuilderRates = {
 	validDays: number;
 	/** Most a general discount can be, as a whole percentage. */
 	maxDiscount: number;
+	/** Who is allowed to apply the general discount (from Settings → Trade program). */
+	generalDiscountWho: GeneralDiscount["who"];
+	/** Live trade tiers (from Settings → Trade program). */
+	tradeTiers: TradeTier[];
 	/** Naira per US dollar. */
 	usdRate: number;
+	/** Rounding for US dollar amounts (from Settings → Tax & currency). */
+	usdRounding: DollarRate["rounding"];
 	contingency: number;
 	overheadPerLabourHour: number;
 };
@@ -106,12 +123,22 @@ export type ProjectCost = {
 /** Number, issue date and validity shown on a quote before it's saved. */
 export type QuoteHeader = { number: string; issued: string; validUntil: string };
 
+export type QuoteBuilderCompany = {
+	details: CompanyDetails;
+	bank: BankDetails;
+	terms: DocumentTerms;
+	sending: SendingSettings;
+};
+
 export type QuoteBuilderSetup = {
 	catalog: CatalogItem[];
 	rates: BuilderRates;
 	/** Standard costs from Cost rates that can be added once per quote. */
 	projectCostOptions: ProjectCost[];
 	header: QuoteHeader;
+	company: QuoteBuilderCompany;
+	/** Signed-in user's saved email signature (Settings → Profile). */
+	emailSignature: string;
 };
 
 // ─── Quote numbers and dates ─────────────────────────────────────────────────
@@ -230,6 +257,8 @@ export type Pricing = {
 	/** Cost plus markup, before any discount. */
 	beforeDiscount: number;
 	discountPercent: number;
+	/** True when the discount comes from the client's trade program tier (applies to furniture lines only). */
+	isTradeDiscount: boolean;
 	discount: number;
 	subtotal: number;
 	vat: number;
@@ -334,9 +363,18 @@ export function priceQuote(
 	const contingency = base * rates.contingency;
 	const totalCost = base + contingency;
 	const beforeDiscount = totalCost + markup;
-	// Trade clients get their tier discount only, never the general one on top
-	const discountPercent = isTrade ? 0 : Math.min(draft.discount, rates.maxDiscount);
-	const discount = (beforeDiscount * discountPercent) / 100;
+	const furnitureTotal = items.reduce((a, i) => a + i.price, 0);
+	// Trade clients get their tier discount on furniture lines only, never the general one on top.
+	const tradeDiscountPercent = isTrade
+		? tradeDiscountPercentOf(draft.client?.tier, rates.tradeTiers)
+		: 0;
+	const discountPercent = isTrade
+		? tradeDiscountPercent
+		: Math.min(draft.discount, rates.maxDiscount);
+	const isTradeDiscount = isTrade && tradeDiscountPercent > 0;
+	const discount = isTrade
+		? (furnitureTotal * discountPercent) / 100
+		: (beforeDiscount * discountPercent) / 100;
 	const subtotal = beforeDiscount - discount;
 	const vat = subtotal * rates.vatRate;
 	const total = subtotal + vat;
@@ -355,6 +393,7 @@ export function priceQuote(
 		markup,
 		beforeDiscount,
 		discountPercent,
+		isTradeDiscount,
 		discount,
 		subtotal,
 		vat,
@@ -368,23 +407,24 @@ export function priceQuote(
 export const PROJECT_LINE_NAME = "Delivery, installation and project costs";
 
 /**
- * The lines the client sees, with the general discount spread over every line so
- * the lines add up to the subtotal (VAT goes on top).
+ * The lines the client sees. General discounts spread over every line; trade
+ * tier discounts apply to furniture lines only (matching Settings → Trade program).
  */
 export function clientLines(pricing: Pricing, projectCosts: ProjectCost[]) {
-	const keep = 1 - pricing.discountPercent / 100;
+	const keepFurniture = 1 - pricing.discountPercent / 100;
+	const keepProject = pricing.isTradeDiscount ? 1 : keepFurniture;
 	const lines = pricing.items.map((i) => ({
 		name: i.name,
 		description: i.description,
 		qty: i.qty,
-		unitPrice: (i.price / i.qty) * keep,
+		unitPrice: (i.price / i.qty) * keepFurniture,
 	}));
 	if (pricing.projectLine > 0) {
 		lines.push({
 			name: PROJECT_LINE_NAME,
 			description: projectCosts.map((c) => c.name).join(", "),
 			qty: 1,
-			unitPrice: pricing.projectLine * keep,
+			unitPrice: pricing.projectLine * keepProject,
 		});
 	}
 	return lines;
@@ -396,11 +436,19 @@ export function clientLines(pricing: Pricing, projectCosts: ProjectCost[]) {
 export const wholeNaira = (n: number) =>
 	`${DEFAULT_CURRENCY_SYMBOL}${Math.round(n).toLocaleString("en-NG")}`;
 
-/** An amount (held in naira) in the chosen currency, with two decimals. */
-export function formatMoney(naira: number, currency: Currency, usdRate: number) {
-	return currency === "USD"
-		? `$${(naira / usdRate).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-		: `${DEFAULT_CURRENCY_SYMBOL}${naira.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** An amount (held in naira) in the chosen currency, applying Settings → USD rounding when USD. */
+export function formatMoney(
+	naira: number,
+	currency: Currency,
+	usdRate: number,
+	usdRounding: DollarRate["rounding"] = "1",
+) {
+	if (currency === "USD") {
+		const rounded = roundUsd(naira / usdRate, usdRounding);
+		const digits = usdRounding === "0.01" ? 2 : 0;
+		return `$${rounded.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+	}
+	return `${DEFAULT_CURRENCY_SYMBOL}${naira.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export const ratePercent = (rate: number) => `${Math.round(rate * 1000) / 10}%`;

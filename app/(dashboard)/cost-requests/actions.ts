@@ -11,7 +11,9 @@ import {
 } from "@/lib/costRequests";
 import { getCostRequest } from "@/lib/data/costRequests";
 import { getInventory } from "@/lib/data/procurement";
+import { formatNaira } from "@/lib/currency";
 import { PART_CATEGORIES, suggestSku } from "@/lib/inventory";
+import { notifyUser } from "@/lib/notifications";
 import { hasPermission } from "@/lib/roles";
 import { getCurrentUser } from "@/lib/session";
 import { isValidStorageUrl } from "@/lib/storage";
@@ -180,7 +182,7 @@ export async function postCostRequestMessageAction(
 	const supabase = await createClient();
 	const { data: request, error: readError } = await supabase
 		.from("cost_requests")
-		.select("status, requested_by")
+		.select("status, requested_by, title")
 		.eq("id", id)
 		.maybeSingle();
 	if (readError) return fail(readError.message);
@@ -196,6 +198,18 @@ export async function postCostRequestMessageAction(
 		body: parsed.data,
 	});
 	if (error) return fail(error.message);
+
+	if (!isRequester && request.requested_by) {
+		await notifyUser({
+			userId: request.requested_by as string,
+			eventId: "cost_request_question",
+			title: `Question on cost request ${id}`,
+			body: `${user.name} asked on "${request.title}": ${parsed.data}`,
+			href: `/cost-requests?request=${encodeURIComponent(id)}`,
+			entityType: "cost_request",
+			entityId: id,
+		});
+	}
 
 	revalidateRequests();
 	return { ok: true };
@@ -394,13 +408,32 @@ export async function approveCostRequestAction(
 	if (error) return fail(error.message);
 
 	const addedSkus = newParts.map((n) => n.sku);
-	await supabase.from("audit_logs").insert({
-		actor_id: actor.id,
-		action: "cost_request.approved",
-		entity_type: "cost_request",
-		entity_id: id,
-		new_values: { approved_cost: review.cost, added_skus: addedSkus },
-	});
+	const { data: reqMeta } = await supabase
+		.from("cost_requests")
+		.select("requested_by, title")
+		.eq("id", id)
+		.maybeSingle();
+
+	await Promise.all([
+		supabase.from("audit_logs").insert({
+			actor_id: actor.id,
+			action: "cost_request.approved",
+			entity_type: "cost_request",
+			entity_id: id,
+			new_values: { approved_cost: review.cost, added_skus: addedSkus },
+		}),
+		reqMeta?.requested_by && reqMeta.requested_by !== actor.id
+			? notifyUser({
+					userId: reqMeta.requested_by as string,
+					eventId: "cost_request_priced",
+					title: `Cost request ${id} priced`,
+					body: `${actor.name} approved "${reqMeta.title}" at ${formatNaira(review.cost)}.`,
+					href: `/cost-requests?request=${encodeURIComponent(id)}`,
+					entityType: "cost_request",
+					entityId: id,
+				})
+			: null,
+	]);
 
 	revalidateRequests(addedSkus.length > 0);
 	return { ok: true, data: { cost: review.cost, addedSkus } };
@@ -436,17 +469,31 @@ export async function declineCostRequestAction(
 		})
 		.eq("id", id)
 		.eq("status", "open")
-		.select("id");
+		.select("id, requested_by, title");
 	if (error) return fail(error.message);
 	if (!data?.length) return fail(NOT_OPEN);
 
-	await supabase.from("audit_logs").insert({
-		actor_id: actor.id,
-		action: "cost_request.declined",
-		entity_type: "cost_request",
-		entity_id: id,
-		new_values: parsed.data,
-	});
+	const declined = data[0];
+	await Promise.all([
+		supabase.from("audit_logs").insert({
+			actor_id: actor.id,
+			action: "cost_request.declined",
+			entity_type: "cost_request",
+			entity_id: id,
+			new_values: parsed.data,
+		}),
+		declined.requested_by && declined.requested_by !== actor.id
+			? notifyUser({
+					userId: declined.requested_by as string,
+					eventId: "cost_request_priced",
+					title: `Cost request ${id} declined`,
+					body: `${actor.name} marked "${declined.title}" as can't source.${parsed.data.alternative ? ` Suggested alternative: ${parsed.data.alternative}` : ""}`,
+					href: `/cost-requests?request=${encodeURIComponent(id)}`,
+					entityType: "cost_request",
+					entityId: id,
+				})
+			: null,
+	]);
 
 	revalidateRequests();
 	return { ok: true };

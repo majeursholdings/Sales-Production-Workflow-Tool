@@ -1,14 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Download, Send } from "lucide-react";
+import { Download, MessageCircle, Send } from "lucide-react";
 import { Button, LinkButton } from "@/components/common/buttons";
 import { Card } from "@/components/common/card";
 import { SegmentedControl } from "@/components/common/segmented-control";
 import PageWrapper from "@/components/layout/pageWrapper";
 import { Input, Textarea } from "@/components/forms/input";
+import { fillMessageTemplate } from "@/lib/companySettings";
 import {
 	clientLines,
 	formatMoney,
@@ -34,14 +36,32 @@ export default function ReviewStep({
 }) {
 	const router = useRouter();
 	const draft = useQuoteDraft();
-	const { catalog, rates } = setup;
+	const { catalog, rates, company, emailSignature } = setup;
+	const { details, bank, terms, sending } = company;
 	const pricing = priceQuote(draft, catalog, rates);
 	const { client, currency } = draft;
-	const m = (n: number) => formatMoney(n, currency, rates.usdRate);
+	const m = (n: number) => formatMoney(n, currency, rates.usdRate, rates.usdRounding);
 	const header = draft.savedHeader ?? setup.header;
 	const { save, saving } = useSaveQuote();
 	const blocked = cannotSave(draft);
 	const sent = draft.sent;
+
+	const first = client?.name.split(" ")[0] ?? "";
+	const defaultMessage = client
+		? fillMessageTemplate(sending.quoteEmail, {
+				"client first name": first,
+				"quote number": header.number,
+				"valid until": header.validUntil,
+				"prepared by": createdBy,
+				link: "",
+			})
+		: "";
+	const [clientEmail, setClientEmail] = useState(client?.email ?? "");
+	const [cc, setCc] = useState("");
+	const [message, setMessage] = useState(defaultMessage);
+	const [alsoWhatsApp, setAlsoWhatsApp] = useState(true);
+	const [whatsappUrl, setWhatsappUrl] = useState<string | null>(null);
+	const [emailed, setEmailed] = useState(false);
 
 	if (!client) {
 		return (
@@ -63,10 +83,46 @@ export default function ReviewStep({
 		);
 	}
 
-	const first = client.name.split(" ")[0];
+	const brandName = details.tradingName || "Majeurs";
 	const percent = ratePercent(rates.depositRate);
 	const lines = clientLines(pricing, draft.projectCosts);
 	const usd = rates.usdRate.toLocaleString("en-NG");
+	const legalBits = [
+		details.registeredName && details.registeredName !== details.tradingName
+			? details.registeredName
+			: null,
+		details.rcNumber ? `RC ${details.rcNumber.replace(/^RC\s*/i, "")}` : null,
+		details.tin ? `TIN ${details.tin.replace(/^TIN\s*/i, "")}` : null,
+		details.address || null,
+		details.phone || null,
+		details.website || null,
+	].filter(Boolean);
+
+	const ngnBankLine =
+		bank.ngnBank && bank.ngnAccountNumber
+			? `${bank.ngnBank} · ${bank.ngnAccountNumber}${bank.ngnAccountName ? ` · ${bank.ngnAccountName}` : ""}`
+			: "";
+	const usdBankLine =
+		bank.usdBank && bank.usdAccountNumber
+			? `${bank.usdBank} · ${bank.usdAccountNumber}${bank.ngnAccountName ? ` · ${bank.ngnAccountName}` : ""}${bank.swift ? ` · SWIFT ${bank.swift}` : ""}`
+			: "";
+
+	const handleSend = () => {
+		save(
+			draft,
+			true,
+			(saved) => {
+				setEmailed(Boolean(saved.emailSent));
+				if (saved.whatsappUrl) {
+					setWhatsappUrl(saved.whatsappUrl);
+					if (alsoWhatsApp) {
+						window.open(saved.whatsappUrl, "_blank", "noopener");
+					}
+				}
+			},
+			{ toEmail: clientEmail, cc, message },
+		);
+	};
 
 	return (
 		<PageWrapper>
@@ -103,13 +159,24 @@ export default function ReviewStep({
 						className={`flex flex-col gap-6 rounded-lg border border-[#e8e6e3] bg-[#fefdfd] p-8 max-md:p-5 ${paper}`}
 					>
 						<header className="flex flex-wrap justify-between gap-4">
-							<Image
-								src="/majeurs-logo-black.png"
-								alt="Majeurs"
-								width={180}
-								height={41}
-								className="h-auto w-44"
-							/>
+							{details.logoUrl ? (
+								<Image
+									src={details.logoUrl}
+									alt={brandName}
+									width={180}
+									height={41}
+									unoptimized
+									className="h-10 w-auto max-w-44 object-contain object-left"
+								/>
+							) : (
+								<Image
+									src="/majeurs-logo-black.png"
+									alt={brandName}
+									width={180}
+									height={41}
+									className="h-auto w-44"
+								/>
+							)}
 							<div className="flex flex-col items-end gap-1 text-end">
 								<span className="text-overline font-bold text-[#6e4022] uppercase">
 									Quote
@@ -143,7 +210,7 @@ export default function ReviewStep({
 									Prepared by
 								</span>
 								<strong>{createdBy}</strong>
-								<span className={`text-small ${paperMuted}`}>Majeurs</span>
+								<span className={`text-small ${paperMuted}`}>{brandName}</span>
 							</div>
 						</div>
 
@@ -225,16 +292,52 @@ export default function ReviewStep({
 							</dl>
 						</div>
 
-						<footer className="flex flex-col gap-1 border-t border-[#e8e6e3] pt-5">
-							<span className="text-overline font-bold text-[#69645d] uppercase">
-								Payment &amp; terms
-							</span>
-							<span className={`text-small ${paperMuted}`}>
-								Pay the {percent} deposit by bank transfer to confirm your order;
-								production starts once it is received. The balance is due before
-								delivery. This quote is valid until {header.validUntil}. [BANK
-								DETAILS FROM SETTINGS]
-							</span>
+						<footer className="flex flex-col gap-3 border-t border-[#e8e6e3] pt-5">
+							<div className="flex flex-col gap-1">
+								<span className="text-overline font-bold text-[#69645d] uppercase">
+									How to pay
+								</span>
+								<span className={`text-small ${paperMuted}`}>
+									{currency === "USD" && usdBankLine ? (
+										<>
+											USD transfer · {usdBankLine}
+											{ngnBankLine && (
+												<>
+													<br />
+													NGN transfer · {ngnBankLine}
+												</>
+											)}
+										</>
+									) : ngnBankLine ? (
+										<>
+											Bank transfer · {ngnBankLine}
+											{usdBankLine && (
+												<>
+													<br />
+													USD: {usdBankLine}
+												</>
+											)}
+										</>
+									) : (
+										"Bank details aren't set yet. Add them in Settings → Bank & terms."
+									)}
+								</span>
+							</div>
+							<div className="flex flex-col gap-1">
+								<span className="text-overline font-bold text-[#69645d] uppercase">
+									Payment &amp; terms
+								</span>
+								<span className={`text-small whitespace-pre-line ${paperMuted}`}>
+									{terms.quoteTerms ||
+										`Pay the ${percent} deposit by bank transfer to confirm your order; production starts once it is received. The balance is due before delivery.`}{" "}
+									This quote is valid until {header.validUntil}.
+								</span>
+							</div>
+							{legalBits.length > 0 && (
+								<span className="border-t border-[#e8e6e3] pt-3 text-xs text-[#69645d]">
+									{legalBits.join(" · ")}
+								</span>
+							)}
 						</footer>
 					</article>
 				</div>
@@ -246,12 +349,15 @@ export default function ReviewStep({
 							<Input
 								label="Client email"
 								type="email"
-								defaultValue={client.email}
+								value={clientEmail}
+								onChange={(e) => setClientEmail(e.target.value)}
 								placeholder="name@example.com"
 							/>
 							<Input
 								label="CC (optional)"
 								type="email"
+								value={cc}
+								onChange={(e) => setCc(e.target.value)}
 								placeholder="Add an email"
 								hint="Separate addresses with commas."
 							/>
@@ -270,21 +376,28 @@ export default function ReviewStep({
 								<small className="text-small text-fg-tertiary">
 									{currency === "USD"
 										? `Converted at today’s rate (₦${usd} = $1); the rate is locked on send.`
-										: `USD converts at the rate on send (≈ ${formatMoney(pricing.total, "USD", rates.usdRate)} today).`}
+										: `USD converts at the rate on send (≈ ${formatMoney(pricing.total, "USD", rates.usdRate, rates.usdRounding)} today).`}
 								</small>
 							</div>
 							<Textarea
 								label="Message"
-								defaultValue={`Hi ${first}, thank you for choosing Majeurs. Your quote is attached; a ${percent} deposit by transfer confirms the order and starts production.`}
+								value={message}
+								onChange={(e) => setMessage(e.target.value)}
 								className="[&_textarea]:h-26"
+								hint={
+									emailSignature
+										? "Your saved email signature from Settings → Profile will be added automatically."
+										: undefined
+								}
 							/>
 							<label className="flex items-center gap-2 text-body">
 								<input
 									type="checkbox"
-									defaultChecked
+									checked={alsoWhatsApp}
+									onChange={(e) => setAlsoWhatsApp(e.target.checked)}
 									className="size-4 accent-accent"
 								/>
-								Also send on WhatsApp
+								Also open WhatsApp message
 								{client.contact ? ` (${client.contact.split(" · ")[0]})` : ""}
 							</label>
 							<Button
@@ -292,15 +405,15 @@ export default function ReviewStep({
 								className="w-full"
 								disabled={blocked !== null || saving}
 								title={blocked ?? undefined}
-								// TODO: email the PDF and WhatsApp the client once sending is connected
-								onClick={() => save(draft, true)}
+								onClick={handleSend}
 							>
 								<Send />
-								{saving ? "Saving…" : "Send quote"}
+								{saving ? "Sending…" : "Send quote"}
 							</Button>
 							<p className="text-small text-fg-tertiary">
-								Saves the quote and marks it as Sent. Emailing the PDF isn&apos;t
-								connected yet, so share it with the client yourself for now.
+								{clientEmail.trim()
+									? "Saves the quote, marks it Sent, and emails the client using Settings → Email & WhatsApp."
+									: "No client email entered — saves the quote and marks it Sent without emailing."}
 							</p>
 						</Card>
 					) : (
@@ -309,12 +422,23 @@ export default function ReviewStep({
 							className="flex flex-col items-start gap-2 rounded-lg border border-success-line bg-success-subtle p-5"
 						>
 							<h2 className="text-success-fg">
-								Quote {header.number} marked as sent
+								Quote {header.number} {emailed ? "sent" : "marked as sent"}
 							</h2>
 							<p className="text-body text-fg">
 								In {currency === "USD" ? "US dollars" : "naira"}. It expires on{" "}
 								{header.validUntil} if no deposit is recorded.
 							</p>
+							{whatsappUrl && (
+								<a
+									href={whatsappUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="inline-flex items-center gap-1.5 text-small font-bold text-accent-fg no-underline hover:underline"
+								>
+									<MessageCircle className="size-4" aria-hidden="true" />
+									Open WhatsApp message
+								</a>
+							)}
 							<Button
 								size="sm"
 								onClick={() => {

@@ -26,6 +26,7 @@ import { DateField } from "@/components/forms/datePicker";
 import { Input, Textarea } from "@/components/forms/input";
 import { Menu, MenuItem } from "@/components/tables/menu";
 import { Table } from "@/components/tables";
+import { fillMessageTemplate } from "@/lib/companySettings";
 import { formatNaira } from "@/lib/currency";
 import { QUOTE_STATUS, subtotal, type QuoteDetail } from "@/lib/quotes";
 import dayjs from "dayjs";
@@ -38,9 +39,15 @@ import {
 export default function QuoteDetailView({
 	detail,
 	canRecordDeposit,
+	brandName = "Majeurs",
+	whatsappTemplate = "",
+	emailSignature = "",
 }: {
 	detail: QuoteDetail;
 	canRecordDeposit: boolean;
+	brandName?: string;
+	whatsappTemplate?: string;
+	emailSignature?: string;
 }) {
 	const { quote, contact, versions, depositRate } = detail;
 	const current = versions[0];
@@ -88,15 +95,31 @@ export default function QuoteDetailView({
 				pageDescription={`${quote.id} · v${version.n} · Prepared by ${quote.createdBy} · ${detail.validityLine}`}
 				actions={
 					<>
-						{contact.whatsapp && (
+						{(contact.whatsapp || contact.email || contact.phone) && (
 							<FollowUpMenu
 								client={quote.client}
 								email={contact.email}
 								whatsapp={contact.whatsapp}
 								phone={contact.phone}
 								phoneLabel={contact.phoneLabel}
-								subject={`Your Majeurs quote ${quote.id}`}
-								message={`Hi ${quote.client.split(" ")[0]}, following up on your Majeurs quote ${quote.id}.`}
+								subject={`Your ${brandName} quote ${quote.id}`}
+								message={
+									whatsappTemplate
+										? fillMessageTemplate(whatsappTemplate, {
+												"client first name": quote.client.split(" ")[0],
+												"quote number": quote.id,
+												"valid until": quote.validUntilLabel,
+												"prepared by": quote.createdBy,
+												link: "",
+											})
+										: `Hi ${quote.client.split(" ")[0]}, following up on your ${brandName} quote ${quote.id}.`
+								}
+								emailBody={[
+									`Hi ${quote.client.split(" ")[0]}, following up on your ${brandName} quote ${quote.id} (valid until ${quote.validUntilLabel}).`,
+									emailSignature.trim(),
+								]
+									.filter(Boolean)
+									.join("\n\n")}
 								size="md"
 								onFollowed={async () => {
 									const result = await logQuoteFollowUpAction(quote.id);

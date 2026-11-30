@@ -37,7 +37,9 @@ export default async function InvoicePage({ params }: PageProps<"/invoices/[invo
 			detail={detail}
 			others={others}
 			canRecordPayment={hasPermission(user.roleKey, "invoices.edit")}
+			canSendInvoice={hasPermission(user.roleKey, "invoices.send")}
 			today={dayjs().format("YYYY-MM-DD")}
+			company={settings.details}
 			bank={settings.bank}
 			footer={settings.terms.invoiceFooter}
 		/>

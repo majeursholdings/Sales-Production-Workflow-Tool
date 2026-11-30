@@ -26,6 +26,7 @@ export type SessionState = {
 		phone: string | null;
 	};
 	role: string | null;
+	unreadNotificationsCount: number;
 };
 
 type RawState = {
@@ -42,6 +43,7 @@ type RawState = {
 	email?: string | null;
 	phone?: string | null;
 	role?: string | null;
+	unreadNotificationsCount?: number | null;
 };
 
 /**
@@ -95,5 +97,10 @@ export async function sessionState(
 			phone: typeof raw.phone === "string" ? raw.phone : null,
 		},
 		role: typeof raw.role === "string" ? raw.role : null,
+		unreadNotificationsCount:
+			typeof raw.unreadNotificationsCount === "number" &&
+			Number.isFinite(raw.unreadNotificationsCount)
+				? raw.unreadNotificationsCount
+				: 0,
 	};
 }
