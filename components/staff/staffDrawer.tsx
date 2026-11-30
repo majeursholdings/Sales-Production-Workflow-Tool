@@ -25,12 +25,19 @@ type Values = {
 	email: string;
 	team: StaffTeam;
 	role: string;
-	rate: string;
+	salary: string;
 	hours: string;
 	notes: string;
 };
 
 const toNumber = (v: string) => Number(String(v).replace(/[^0-9.]/g, "")) || 0;
+
+/** Hourly rate from a monthly salary, to the kobo (the database keeps 2 decimals). */
+const hourlyRate = (salary: number, hours: number) =>
+	hours > 0 ? Math.round((salary / hours) * 100) / 100 : 0;
+
+const naira = (n: number) =>
+	`₦${n.toLocaleString("en-NG", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 /** Add a staff member, or edit one (their team can't change once they're added). */
 export default function StaffDrawer({
@@ -53,6 +60,9 @@ export default function StaffDrawer({
 		defaultValues: { team: person?.team ?? defaultTeam },
 	});
 	const team = useWatch({ control: methods.control, name: "team" });
+	const salary = toNumber(useWatch({ control: methods.control, name: "salary" }) ?? "");
+	const hours = toNumber(useWatch({ control: methods.control, name: "hours" }) ?? "");
+	const rate = hourlyRate(salary, hours);
 
 	const fields = useMemo<FormFieldConfig[]>(() => {
 		const roles = team === "Production" ? PRODUCTION_ROLES : NON_PRODUCTION_ROLES;
@@ -105,22 +115,28 @@ export default function StaffDrawer({
 				options: roles.map((r) => ({ label: r, value: r })),
 			},
 			{
-				name: "rate",
+				name: "salary",
 				type: "text",
-				label: "Hourly rate (₦)",
-				description: "Pay plus pension and allowances, per hour",
-				defaultValue: person ? person.rate.toLocaleString("en-NG") : "",
+				label: "Monthly salary (₦)",
+				description: "Pay plus pension and allowances, per month",
+				// Stored as an hourly rate, so rebuild the salary from it (to the nearest naira)
+				defaultValue: person
+					? Math.round(person.rate * person.hoursPerMonth).toLocaleString("en-NG")
+					: "",
 				inputProps: { inputMode: "decimal" },
 				validation: {
-					required: "Hourly rate is required",
-					validate: (v: string) => toNumber(v) > 0 || "Enter a rate above ₦0",
+					required: "Monthly salary is required",
+					validate: (v: string) => toNumber(v) > 0 || "Enter a salary above ₦0",
 				},
 			},
 			{
 				name: "hours",
 				type: "text",
 				label: "Hours per month",
-				description: "Usually 160: 8 hours, 5 days a week",
+				description:
+					rate > 0
+						? `Hourly rate: ${naira(rate)}/h (salary ÷ hours)`
+						: "Usually 160: 8 hours, 5 days a week",
 				defaultValue: String(person?.hoursPerMonth ?? DEFAULT_HOURS),
 				inputProps: { inputMode: "numeric" },
 				validation: {
@@ -137,7 +153,7 @@ export default function StaffDrawer({
 				rows: 3,
 			},
 		];
-	}, [team, person, defaultTeam]);
+	}, [team, person, defaultTeam, rate]);
 
 	return (
 		<Drawer
@@ -148,7 +164,7 @@ export default function StaffDrawer({
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
-				rowPairs={[nameRow(), ["phone", "email"], ["rate", "hours"]]}
+				rowPairs={[nameRow(), ["phone", "email"], ["salary", "hours"]]}
 				hideRequiredMarks
 				onSubmit={(v) =>
 					onSave({
@@ -161,7 +177,7 @@ export default function StaffDrawer({
 						email: v.email.trim(),
 						team: person?.team ?? v.team,
 						role: v.role,
-						rate: toNumber(v.rate),
+						rate: hourlyRate(toNumber(v.salary), toNumber(v.hours)),
 						hoursPerMonth: toNumber(v.hours),
 						notes: v.notes?.trim() ?? "",
 					})
