@@ -19,6 +19,7 @@ export type SessionUser = {
 	email: string;
 	name: string;
 	phone: string;
+	avatarUrl: string;
 	/** Canonical database role enum key (e.g. "md", "accounting"). */
 	roleKey: AppRole;
 	/** Human-readable role label (drives nav & dashboard helpers). */
@@ -78,6 +79,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 	let profileName = state.profile.fullName;
 	let profileEmail = state.profile.email;
 	let profilePhone = state.profile.phone;
+	let profileAvatarUrl = state.profile.avatarUrl;
 	let dbRole: unknown = state.role;
 
 	// Backwards-compatible fallback when running against a database before
@@ -86,7 +88,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 		const [{ data: profile }, { data: roleRow }] = await Promise.all([
 			supabase
 				.from("profiles")
-				.select("full_name, email, phone, is_active")
+				.select("full_name, email, phone, avatar_url, is_active")
 				.eq("id", userId)
 				.maybeSingle(),
 			supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
@@ -97,6 +99,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 		profileName = profile?.full_name ?? null;
 		profileEmail = profile?.email ?? null;
 		profilePhone = profile?.phone ?? null;
+		profileAvatarUrl = profile?.avatar_url ?? null;
 		dbRole = roleRow?.role ?? null;
 	}
 
@@ -126,6 +129,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 		email: profileEmail || claimEmail,
 		name: profileName || fallbackName,
 		phone: profilePhone || "",
+		avatarUrl: profileAvatarUrl || "",
 		roleKey: rawRole,
 		role: ROLE_LABELS[rawRole],
 		isActive: state.active,

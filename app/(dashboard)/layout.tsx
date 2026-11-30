@@ -8,6 +8,7 @@ async function DashboardNavigation() {
 	const nav = {
 		userName: user.name,
 		userRole: user.role,
+		userAvatarUrl: user.avatarUrl,
 		unreadNotificationsCount: user.unreadNotificationsCount,
 	};
 

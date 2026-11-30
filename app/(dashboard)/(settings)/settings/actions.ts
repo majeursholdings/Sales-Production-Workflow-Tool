@@ -44,6 +44,8 @@ const rateOf = (percent: number) => Number((percent / 100).toFixed(4));
 function revalidateSettings(pricingToo = false) {
 	updateTag(CACHE_TAGS.companySettings);
 	revalidatePath("/settings", "layout");
+	revalidatePath("/invoices", "layout");
+	revalidatePath("/quotes", "layout");
 	if (pricingToo) {
 		updateTag(CACHE_TAGS.pricingRules);
 		revalidatePath("/pricing");
@@ -259,6 +261,60 @@ export async function saveCompanyDetailsAction(
 	});
 	revalidateSettings();
 	return { ok: true, data: { logoUrl: String(patch.logo_url ?? res.before.logo_url ?? "") } };
+}
+
+/** Standalone document logo upload or removal, independent of the other company details. */
+export async function saveCompanyLogoAction(
+	formData: FormData,
+): Promise<ActionResult<{ logoUrl: string }>> {
+	const actor = await userWith("settings.company");
+	if (!actor) return fail(NO_ACCESS);
+
+	const supabase = await createClient();
+	const file = formData.get("logoFile");
+	const remove = formData.get("logo") === "remove";
+
+	let uploadedPath: string | null = null;
+	let nextLogoUrl: string;
+
+	if (file instanceof File && file.size > 0) {
+		const ext = LOGO_TYPES[file.type];
+		if (!ext) return fail("The logo must be a PNG, SVG, JPEG or WebP image.");
+		if (file.size > LOGO_MAX_BYTES) return fail("The logo must be smaller than 900 KB.");
+		uploadedPath = `logo/${Date.now()}-${crypto.randomUUID()}.${ext}`;
+		const { error: uploadError } = await supabase.storage
+			.from(LOGO_BUCKET)
+			.upload(uploadedPath, file, { contentType: file.type });
+		if (uploadError) return fail(`Couldn't upload the logo: ${uploadError.message}`);
+		nextLogoUrl = supabase.storage.from(LOGO_BUCKET).getPublicUrl(uploadedPath).data.publicUrl;
+	} else if (remove) {
+		nextLogoUrl = "";
+	} else {
+		return fail("Choose a logo image first.");
+	}
+
+	const patch: Row = { logo_url: nextLogoUrl };
+	const res = await updateSingleton(supabase, "company_settings", patch, actor, ["logo_url"]);
+	if (!res.ok) {
+		if (uploadedPath) await supabase.storage.from(LOGO_BUCKET).remove([uploadedPath]);
+		return res;
+	}
+
+	const oldUrl = String(res.before.logo_url ?? "");
+	const marker = `/${LOGO_BUCKET}/`;
+	if (oldUrl.includes(marker) && oldUrl !== nextLogoUrl) {
+		await supabase.storage.from(LOGO_BUCKET).remove([oldUrl.split(marker)[1]]);
+	}
+
+	await logChange(supabase, actor, {
+		section: "company",
+		summary: nextLogoUrl ? "Updated the document logo" : "Removed the document logo",
+		entityType: "company_settings",
+		oldValues: res.before,
+		newValues: patch,
+	});
+	revalidateSettings();
+	return { ok: true, data: { logoUrl: nextLogoUrl } };
 }
 
 // ─── Sign-in policy ──────────────────────────────────────────────────────────

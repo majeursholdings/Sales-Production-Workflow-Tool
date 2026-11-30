@@ -10,6 +10,7 @@ export const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB per file
 export const MAX_PHOTOS_PER_UPLOAD = 6;
 
 export const STORAGE_FOLDERS = [
+	"avatars",
 	"furniture",
 	"parts",
 	"machines",

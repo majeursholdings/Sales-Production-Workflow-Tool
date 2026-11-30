@@ -11,6 +11,9 @@ type Supabase = Awaited<ReturnType<typeof createClient>>;
 /** Mirrors the `storage.objects` INSERT/DELETE RLS rules for fast server-side checks. */
 export function canUploadToFolder(role: AppRole, folder: StorageFolder): boolean {
 	switch (folder) {
+		case "avatars":
+			// Avatars upload exclusively via saveProfileAvatarAction with per-user `<userId>_` naming.
+			return false;
 		case "furniture":
 			return hasPermission(role, "templates.edit");
 		case "parts":
@@ -31,6 +34,7 @@ export function canUploadToFolder(role: AppRole, folder: StorageFolder): boolean
 export function canReadFromFolder(role: AppRole, folder: StorageFolder): boolean {
 	if (!isAppRole(role)) return false;
 	switch (folder) {
+		case "avatars":
 		case "furniture":
 			return true;
 		case "parts":

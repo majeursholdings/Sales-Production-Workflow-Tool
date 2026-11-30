@@ -6,17 +6,18 @@ export type ProfileSettings = {
 	title: string;
 	firstName: string;
 	surname: string;
+	avatarUrl: string;
 	emailSignature: string;
 	notifications: NotificationPrefs;
 };
 
-/** The signed-in user's own settings (signature and notification choices). */
+/** The signed-in user's own settings (avatar, signature and notification choices). */
 export async function getProfileSettings(): Promise<ProfileSettings> {
 	const user = await getCurrentUser();
 	const supabase = await createClient();
 	const { data, error } = await supabase
 		.from("profiles")
-		.select("title, first_name, surname, email_signature, notification_prefs")
+		.select("title, first_name, surname, avatar_url, email_signature, notification_prefs")
 		.eq("id", user.id)
 		.single();
 
@@ -28,6 +29,7 @@ export async function getProfileSettings(): Promise<ProfileSettings> {
 		title: data.title ?? "",
 		firstName: data.first_name ?? "",
 		surname: data.surname ?? "",
+		avatarUrl: data.avatar_url ?? "",
 		emailSignature: data.email_signature ?? "",
 		notifications: resolveNotificationPrefs(data.notification_prefs),
 	};

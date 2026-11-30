@@ -24,6 +24,7 @@ export type SessionState = {
 		fullName: string | null;
 		email: string | null;
 		phone: string | null;
+		avatarUrl: string | null;
 	};
 	role: string | null;
 	unreadNotificationsCount: number;
@@ -42,6 +43,7 @@ type RawState = {
 	fullName?: string | null;
 	email?: string | null;
 	phone?: string | null;
+	avatarUrl?: string | null;
 	role?: string | null;
 	unreadNotificationsCount?: number | null;
 };
@@ -95,6 +97,7 @@ export async function sessionState(
 			fullName: typeof raw.fullName === "string" ? raw.fullName : null,
 			email: typeof raw.email === "string" ? raw.email : null,
 			phone: typeof raw.phone === "string" ? raw.phone : null,
+			avatarUrl: typeof raw.avatarUrl === "string" ? raw.avatarUrl : null,
 		},
 		role: typeof raw.role === "string" ? raw.role : null,
 		unreadNotificationsCount:

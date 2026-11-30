@@ -12,6 +12,7 @@ import SidebarHeader from "./sidebarHeader";
 export type SidebarProps = {
 	userName: string;
 	userRole: string;
+	userAvatarUrl?: string;
 	unreadNotificationsCount?: number;
 	/** Items waiting on the user, keyed by nav item (e.g. { requests: 2 }). */
 	counts?: Partial<Record<NavKey, number>>;
@@ -21,6 +22,7 @@ export type SidebarProps = {
 export default function Sidebar({
 	userName,
 	userRole,
+	userAvatarUrl,
 	unreadNotificationsCount = 0,
 	counts = {},
 }: SidebarProps) {
@@ -90,7 +92,12 @@ export default function Sidebar({
 
 			{/* Footer stays pinned to the bottom. */}
 			<div className="shrink-0">
-				<SidebarFooter userName={userName} userRole={userRole} collapsed={collapsed} />
+				<SidebarFooter
+					userName={userName}
+					userRole={userRole}
+					userAvatarUrl={userAvatarUrl}
+					collapsed={collapsed}
+				/>
 			</div>
 		</nav>
 	);

@@ -87,7 +87,34 @@ export function Callout({ className, ...props }: ComponentProps<"div">) {
 	);
 }
 
-export function Avatar({ initials, className }: { initials: string; className?: string }) {
+export function Avatar({
+	initials,
+	src,
+	alt,
+	className,
+}: {
+	initials: string;
+	src?: string | null;
+	alt?: string;
+	className?: string;
+}) {
+	if (src) {
+		return (
+			<span
+				className={cn(
+					"relative block size-8 shrink-0 overflow-hidden rounded-full bg-subtle",
+					className,
+				)}
+			>
+				{/* eslint-disable-next-line @next/next/no-img-element */}
+				<img
+					src={src}
+					alt={alt ?? ""}
+					className="size-full object-cover"
+				/>
+			</span>
+		);
+	}
 	return (
 		<span
 			aria-hidden="true"

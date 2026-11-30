@@ -13,6 +13,7 @@ export default async function SettingsProfilePage() {
 			email={user.email}
 			initialPhone={user.phone}
 			roleLabel={user.role}
+			initialAvatarUrl={settings.avatarUrl}
 			initialSignature={settings.emailSignature}
 		/>
 	);

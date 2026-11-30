@@ -13,6 +13,7 @@ import { Avatar } from "@/components/common/card";
 type SidebarFooterProps = {
 	userName: string;
 	userRole: string;
+	userAvatarUrl?: string;
 	collapsed?: boolean;
 	settingsHref?: string;
 };
@@ -26,6 +27,7 @@ const link =
 export default function SidebarFooter({
 	userName,
 	userRole,
+	userAvatarUrl,
 	collapsed = false,
 	settingsHref = "/settings",
 }: SidebarFooterProps) {
@@ -91,7 +93,12 @@ export default function SidebarFooter({
 			</div>
 
 			<div className={cn("flex items-center gap-3", collapsed ? "flex-col gap-2" : "ps-3")}>
-				<Avatar initials={initials} className="shrink-0" />
+				<Avatar
+					src={userAvatarUrl}
+					alt={userName}
+					initials={initials}
+					className="shrink-0"
+				/>
 				<div className={cn("flex min-w-0 flex-1 flex-col", collapsed && hidden)}>
 					<span className="text-body font-bold wrap-anywhere">{userName}</span>
 					<span className="text-small text-fg-tertiary">{userRole}</span>

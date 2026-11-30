@@ -19,6 +19,7 @@ const tabBase =
 export default function MobileNav({
 	userName,
 	userRole,
+	userAvatarUrl,
 	unreadNotificationsCount = 0,
 	counts = {},
 }: SidebarProps) {
@@ -155,7 +156,11 @@ export default function MobileNav({
 									))}
 								</div>
 							))}
-							<SidebarFooter userName={userName} userRole={userRole} />
+							<SidebarFooter
+								userName={userName}
+								userRole={userRole}
+								userAvatarUrl={userAvatarUrl}
+							/>
 						</div>
 					</section>
 				</>

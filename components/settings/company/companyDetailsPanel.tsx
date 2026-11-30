@@ -1,16 +1,20 @@
 "use client";
 
-import Image from "next/image";
+import { useCallback, useId, useRef, useState } from "react";
 import dayjs from "dayjs";
+import { AlertCircle, Image as ImageIcon, Trash2, Upload } from "lucide-react";
 import { useForm, useWatch } from "react-hook-form";
+import { Button } from "@/components/common/buttons";
+import { ConfirmDialog } from "@/components/common/modal";
 import MainForm from "@/components/forms";
-import type { FileFieldValue } from "@/components/forms/fileInput";
 import { validators } from "@/components/forms/form.validators";
 import type { FormFieldConfig } from "@/components/forms/types";
 import { addressLine } from "@/lib/address";
+import { cn } from "@/lib/cn";
 import { IDLE_OPTIONS, type CompanySettings } from "@/lib/companySettings";
 import {
 	saveCompanyDetailsAction,
+	saveCompanyLogoAction,
 	saveSignInPolicyAction,
 } from "@/app/(dashboard)/(settings)/settings/actions";
 import AddressesPanel from "./addressesPanel";
@@ -18,7 +22,6 @@ import { optionalPhone } from "./rules";
 import { RecentChanges, SaveRow, SettingsCard, lockFields, useSettingsSave } from "./settingsCard";
 
 type DetailsValues = {
-	logo: FileFieldValue[];
 	tradingName: string;
 	registeredName: string;
 	rcNumber: string;
@@ -31,9 +34,9 @@ type DetailsValues = {
 
 type SignInValues = { requireTwoStep: boolean; idleHours: string };
 
-/** The saved logo as the image field's value (empty when there's none). */
-const savedLogo = (url: string): FileFieldValue[] =>
-	url ? [{ id: "logo", url, name: "Document logo", kind: "image" }] : [];
+const LOGO_ACCEPT = "image/png, image/svg+xml, image/jpeg, image/webp";
+const LOGO_ALLOWED_TYPES = new Set(["image/png", "image/svg+xml", "image/jpeg", "image/webp"]);
+const LOGO_MAX_BYTES = 900 * 1024;
 
 /** Company details: the name, numbers and contacts printed on every document, and sign-in rules for everyone. */
 export default function CompanyDetailsPanel({
@@ -48,15 +51,98 @@ export default function CompanyDetailsPanel({
 }) {
 	const readOnly = !canEdit;
 	const { details, signIn } = settings;
+	const logoSave = useSettingsSave();
 	const detailsSave = useSettingsSave();
 	const signInSave = useSettingsSave();
+
+	const logoInputId = useId();
+	const [savedLogoUrl, setSavedLogoUrl] = useState(details.logoUrl);
+	const [pendingLogo, setPendingLogo] = useState<{ file: File; previewUrl: string } | null>(null);
+	const [changingLogo, setChangingLogo] = useState(false);
+	const [confirmingRemove, setConfirmingRemove] = useState(false);
+	const [logoError, setLogoError] = useState<string | null>(null);
+	const [isDraggingLogo, setIsDraggingLogo] = useState(false);
+
+	// Track the active object URL so replacements and unmount release it without useEffect.
+	const pendingLogoRef = useRef(pendingLogo);
+	const updatePendingLogo = (next: { file: File; previewUrl: string } | null) => {
+		if (pendingLogoRef.current) URL.revokeObjectURL(pendingLogoRef.current.previewUrl);
+		pendingLogoRef.current = next;
+		setPendingLogo(next);
+	};
+	const releaseLogoOnUnmount = useCallback(
+		() => () => {
+			if (pendingLogoRef.current) {
+				URL.revokeObjectURL(pendingLogoRef.current.previewUrl);
+				pendingLogoRef.current = null;
+			}
+		},
+		[],
+	);
+
+	const pickLogoFile = (file: File | undefined) => {
+		if (!file) return;
+		if (!LOGO_ALLOWED_TYPES.has(file.type.toLowerCase())) {
+			setLogoError("The logo must be a PNG, SVG, JPEG or WebP image.");
+			return;
+		}
+		if (file.size > LOGO_MAX_BYTES) {
+			setLogoError("The logo must be smaller than 900 KB.");
+			return;
+		}
+		setLogoError(null);
+		updatePendingLogo({ file, previewUrl: URL.createObjectURL(file) });
+	};
+
+	const saveLogo = () => {
+		if (!pendingLogo) return;
+		const data = new FormData();
+		data.set("logoFile", pendingLogo.file);
+		logoSave.save(
+			() => saveCompanyLogoAction(data),
+			"Document logo saved. New quotes and invoices use it from now on.",
+			(res) => {
+				setSavedLogoUrl(res.data.logoUrl);
+				updatePendingLogo(null);
+				setChangingLogo(false);
+				setLogoError(null);
+			},
+		);
+	};
+
+	const removeSavedLogo = () => {
+		const data = new FormData();
+		data.set("logo", "remove");
+		setConfirmingRemove(false);
+		logoSave.save(
+			() => saveCompanyLogoAction(data),
+			"Document logo removed.",
+			(res) => {
+				setSavedLogoUrl(res.data.logoUrl);
+				updatePendingLogo(null);
+				setChangingLogo(false);
+				setLogoError(null);
+			},
+		);
+	};
+
+	const cancelLogoChange = () => {
+		updatePendingLogo(null);
+		setChangingLogo(false);
+		setLogoError(null);
+	};
 
 	const detailsForm = useForm<DetailsValues>({
 		mode: "onTouched",
 		defaultValues: {
-			...details,
+			tradingName: details.tradingName,
+			registeredName: details.registeredName,
+			rcNumber: details.rcNumber,
+			tin: details.tin,
 			documentAddressId: settings.documentAddressId,
-			logo: savedLogo(details.logoUrl),
+			phone: details.phone,
+			whatsapp: details.whatsapp,
+			website: details.website,
 		},
 	});
 	const printedId = useWatch({ control: detailsForm.control, name: "documentAddressId" });
@@ -69,15 +155,6 @@ export default function CompanyDetailsPanel({
 	});
 
 	const detailFields: FormFieldConfig[] = [
-		{
-			name: "logo",
-			type: "image",
-			label: "Document logo",
-			description: "Charcoal lockup, SVG or PNG at least 600 px wide, under 900 KB.",
-			accept: "image/png, image/svg+xml",
-			maxFiles: 1,
-			showPreview: true,
-		},
 		{
 			name: "tradingName",
 			type: "text",
@@ -156,41 +233,173 @@ export default function CompanyDetailsPanel({
 
 	return (
 		<>
-			<SettingsCard readOnly={readOnly} title="Company details">
-				{readOnly && (
-					<div className="flex items-center gap-4">
-						<span className="grid h-16 w-40 place-items-center rounded-md border border-line bg-surface">
-							{details.logoUrl ? (
-								<Image
-									src={details.logoUrl}
-									alt={`${details.tradingName || "Company"} logo`}
-									width={116}
-									height={32}
-									unoptimized
-									className="h-8 w-29 object-contain"
-								/>
-							) : (
-								<span className="text-small text-fg-tertiary">No logo yet</span>
+			<SettingsCard
+				readOnly={readOnly}
+				title="Document logo"
+				description="Printed on quotes, invoices and purchase orders. Charcoal lockup, SVG or PNG at least 600 px wide, under 900 KB."
+			>
+				<div ref={releaseLogoOnUnmount}>
+					{savedLogoUrl && !changingLogo ? (
+					<div className="flex flex-col items-start gap-4">
+						<div className="max-w-full overflow-x-auto rounded-md border border-line bg-[#fefdfd] p-4">
+							{/* Render in the logo's original dimensions without cropping or distorting aspect ratio */}
+							{/* eslint-disable-next-line @next/next/no-img-element */}
+							<img
+								src={savedLogoUrl}
+								alt={`${details.tradingName || "Company"} logo`}
+								className="block h-auto w-auto max-w-full"
+							/>
+						</div>
+						{!readOnly && (
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									size="sm"
+									disabled={logoSave.saving}
+									onClick={() => {
+										setLogoError(null);
+										setChangingLogo(true);
+									}}
+								>
+									<Upload aria-hidden="true" />
+									Change logo
+								</Button>
+								<Button
+									size="sm"
+									variant="danger"
+									disabled={logoSave.saving}
+									onClick={() => setConfirmingRemove(true)}
+								>
+									<Trash2 aria-hidden="true" />
+									Remove logo
+								</Button>
+							</div>
+						)}
+					</div>
+				) : readOnly ? (
+					<span className="inline-flex h-16 w-40 items-center justify-center rounded-md border border-line bg-surface text-small text-fg-tertiary">
+						No logo yet
+					</span>
+				) : (
+					<div className="flex flex-col gap-4">
+						{pendingLogo && (
+							<div className="flex flex-col items-start gap-2">
+								<span className="text-small font-bold text-fg-secondary">
+									Preview ({pendingLogo.file.name})
+								</span>
+								<div className="max-w-full overflow-x-auto rounded-md border border-line bg-[#fefdfd] p-4">
+									{/* eslint-disable-next-line @next/next/no-img-element */}
+									<img
+										src={pendingLogo.previewUrl}
+										alt="Selected logo preview"
+										className="block h-auto w-auto max-w-full"
+									/>
+								</div>
+							</div>
+						)}
+
+						<label
+							htmlFor={logoInputId}
+							onDragOver={(e) => {
+								e.preventDefault();
+								setIsDraggingLogo(true);
+							}}
+							onDragLeave={(e) => {
+								e.preventDefault();
+								setIsDraggingLogo(false);
+							}}
+							onDrop={(e) => {
+								e.preventDefault();
+								setIsDraggingLogo(false);
+								pickLogoFile(e.dataTransfer.files?.[0]);
+							}}
+							className={cn(
+								"group flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed p-5 transition-colors",
+								"has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus",
+								isDraggingLogo && "border-focus bg-accent-subtle",
+								logoError
+									? "border-danger-line bg-danger-subtle"
+									: "border-line-control bg-surface hover:bg-subtle",
 							)}
-						</span>
-						<span className="flex flex-col text-body">
-							<strong>Document logo</strong>
-							<span className="text-small text-fg-secondary">
-								Printed on quotes, invoices and purchase orders.
+						>
+							<ImageIcon className="size-5 text-fg-tertiary" aria-hidden="true" />
+							<div className="text-center">
+								<span
+									className={cn(
+										"text-body font-bold",
+										logoError
+											? "text-danger-fg"
+											: "text-accent-fg group-hover:underline",
+									)}
+								>
+									{pendingLogo ? "Choose a different file" : "Click to choose"}
+								</span>
+								<span className="text-body text-fg-secondary">
+									{" "}
+									or drag and drop
+								</span>
+							</div>
+							<span className="text-center text-small text-fg-tertiary">
+								PNG, SVG, JPEG or WebP, under 900 KB.
 							</span>
-						</span>
+							<input
+								id={logoInputId}
+								type="file"
+								accept={LOGO_ACCEPT}
+								className="sr-only"
+								onChange={(e) => {
+									pickLogoFile(e.target.files?.[0]);
+									e.target.value = "";
+								}}
+							/>
+						</label>
+
+						{logoError && (
+							<span
+								role="alert"
+								className="flex items-center gap-1 text-small text-danger-fg"
+							>
+								<AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+								{logoError}
+							</span>
+						)}
+
+						{(pendingLogo || changingLogo) && (
+							<div className="flex flex-wrap justify-end gap-2">
+								<Button disabled={logoSave.saving} onClick={cancelLogoChange}>
+									Cancel
+								</Button>
+								{pendingLogo && (
+									<Button
+										variant="primary"
+										disabled={logoSave.saving}
+										onClick={saveLogo}
+									>
+										{logoSave.saving ? "Saving…" : "Save logo"}
+									</Button>
+								)}
+							</div>
+						)}
 					</div>
 				)}
+				</div>
+
+				{confirmingRemove && (
+					<ConfirmDialog
+						title="Remove the document logo?"
+						confirmLabel="Remove logo"
+						onConfirm={removeSavedLogo}
+						onCancel={() => setConfirmingRemove(false)}
+					>
+						Quotes and invoices will fall back to the default Majeurs wordmark until you
+						upload another logo.
+					</ConfirmDialog>
+				)}
+			</SettingsCard>
+
+			<SettingsCard readOnly={readOnly} title="Company details">
 				<MainForm<DetailsValues>
 					methods={detailsForm}
-					fields={
-						readOnly
-							? lockFields(
-									detailFields.filter((f) => f.name !== "logo"),
-									true,
-								)
-							: detailFields
-					}
+					fields={readOnly ? lockFields(detailFields, true) : detailFields}
 					rowPairs={[
 						["tradingName", "registeredName"],
 						["rcNumber", "tin"],
@@ -199,7 +408,6 @@ export default function CompanyDetailsPanel({
 					hideRequiredMarks
 					requireValidToSubmit={false}
 					onSubmit={(v) => {
-						const logo = v.logo?.[0];
 						const data = new FormData();
 						for (const key of [
 							"tradingName",
@@ -213,12 +421,10 @@ export default function CompanyDetailsPanel({
 						] as const) {
 							data.set(key, (v[key] ?? "").trim());
 						}
-						if (logo instanceof File) data.set("logoFile", logo);
-						else if (!logo && details.logoUrl) data.set("logo", "remove");
 						detailsSave.save(
 							() => saveCompanyDetailsAction(data),
 							"Company details saved. New documents use them from now on.",
-							(res) => detailsForm.reset({ ...v, logo: savedLogo(res.data.logoUrl) }),
+							() => detailsForm.reset(v),
 						);
 					}}
 					renderFooter={() => (readOnly ? null : <SaveRow saving={detailsSave.saving} />)}
