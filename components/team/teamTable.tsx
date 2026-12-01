@@ -125,6 +125,11 @@ export function teamColumns(handlers?: Handlers): ColumnDef<TeamRow>[] {
 								Can manage people and roles
 							</span>
 						)}
+						{m.staffId && m.staffRole && (
+							<span className="text-small text-fg-tertiary">
+								On payroll · {m.staffRole}
+							</span>
+						)}
 					</span>
 				) : (
 					<Badge variant="danger">No role</Badge>

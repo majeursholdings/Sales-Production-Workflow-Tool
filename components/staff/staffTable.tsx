@@ -1,11 +1,14 @@
 "use client";
 
+import dayjs from "dayjs";
 import { Pencil } from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/common/badge";
 import {
 	DataTable,
 	ExportMenu,
 	IconButton,
+	TableState,
 	TableToolbar,
 	exportRows,
 	useTableRows,
@@ -17,6 +20,17 @@ import { useTableParam } from "@/components/tables/tableContext";
 import { cn } from "@/lib/cn";
 import { wholeNaira } from "@/lib/quoteBuilder";
 import { monthlyCost, type StaffMember, type StaffTeam } from "@/lib/staff";
+import type { StaffAccountStatus } from "@/lib/staffTeamLink";
+
+const ACCOUNT_BADGE: Record<
+	StaffAccountStatus,
+	{ label: string; variant: "success" | "danger" | "neutral" }
+> = {
+	active: { label: "App access", variant: "success" },
+	invited: { label: "Invited", variant: "neutral" },
+	locked: { label: "Locked", variant: "danger" },
+	removed: { label: "Access removed", variant: "neutral" },
+};
 
 const exportColumns: ExportColumn<StaffMember>[] = [
 	{ header: "Name", value: (p) => p.name },
@@ -38,6 +52,7 @@ const teamColour: Record<StaffTeam, string> = {
 const initialsOf = (name: string) =>
 	name
 		.split(/\s+/)
+		.filter(Boolean)
 		.map((w) => w[0])
 		.join("")
 		.slice(0, 2)
@@ -80,7 +95,14 @@ export const staffColumns = (onEdit?: (person: StaffMember) => void): ColumnDef<
 				</span>
 				<span className="flex min-w-0 flex-col">
 					<span className="font-bold text-fg">{p.name}</span>
-					<span className="text-small text-fg-tertiary">{p.role}</span>
+					<span className="flex flex-wrap items-center gap-1.5 text-small text-fg-tertiary">
+						<span>{p.role}</span>
+						{p.accountStatus && (
+							<Badge variant={ACCOUNT_BADGE[p.accountStatus].variant}>
+								{ACCOUNT_BADGE[p.accountStatus].label}
+							</Badge>
+						)}
+					</span>
 				</span>
 			</span>
 		),
@@ -90,10 +112,18 @@ export const staffColumns = (onEdit?: (person: StaffMember) => void): ColumnDef<
 		header: "Phone and email",
 		cell: (p) => (
 			<span className="flex flex-col">
-				<a href={`tel:${p.phone.replace(/\s/g, "")}`}>{p.phone}</a>
-				<a href={`mailto:${p.email}`} className="[overflow-wrap:anywhere]">
-					{p.email}
-				</a>
+				{p.phone ? (
+					<a href={`tel:${p.phone.replace(/\s/g, "")}`}>{p.phone}</a>
+				) : (
+					<span className="text-fg-tertiary">—</span>
+				)}
+				{p.email ? (
+					<a href={`mailto:${p.email}`} className="[overflow-wrap:anywhere]">
+						{p.email}
+					</a>
+				) : (
+					<span className="text-fg-tertiary">—</span>
+				)}
 			</span>
 		),
 	},
@@ -146,12 +176,12 @@ export default function StaffTable({
 	const count = (t: StaffTeam) => staff.filter((p) => p.team === t).length;
 
 	const exportStaff = async (format: ExportFormat) => {
-		await exportRows(staff, exportColumns, {
+		await exportRows(counted, exportColumns, {
 			format,
-			filename: `staff-${new Date().toISOString().slice(0, 10)}`,
-			title: "Staff",
+			filename: `staff-${dayjs().format("YYYY-MM-DD")}`,
+			title: team ? `Staff — ${team}` : "Staff",
 		});
-		toast.success(`Exported ${staff.length} staff with roles and rates.`);
+		toast.success(`Exported ${counted.length} staff with roles and rates.`);
 	};
 
 	return (
@@ -162,6 +192,15 @@ export default function StaffTable({
 				rows={rows}
 				pagination={pagination}
 				emptyMessage="No staff match your search. Try a different name, role, phone or email."
+				emptyState={
+					staff.length === 0 ? (
+						<TableState
+							kind="empty"
+							title="No staff on payroll yet"
+							description="Add your production and backend team so labour rates and workshop overhead feed into furniture types and quotes."
+						/>
+					) : undefined
+				}
 				toolbar={
 					<TableToolbar
 						search={{ placeholder: "Name, role, phone or email" }}
@@ -184,7 +223,10 @@ export default function StaffTable({
 						actions={
 							<>
 								<TeamLegend />
-								<ExportMenu onExport={exportStaff} disabled={staff.length === 0} />
+								<ExportMenu
+									onExport={exportStaff}
+									disabled={counted.length === 0}
+								/>
 							</>
 						}
 					/>

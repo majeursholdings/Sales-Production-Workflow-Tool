@@ -16,7 +16,7 @@ import {
 	type StaffMember,
 	type StaffTeam,
 } from "@/lib/staff";
-import { removeStaffMemberAction, saveStaffMemberAction } from "@/app/(dashboard)/staff/actions";
+import { removeStaffMemberAction } from "@/app/(dashboard)/staff/actions";
 import StaffDrawer from "./staffDrawer";
 import StaffTable from "./staffTable";
 import StaffTableSkeleton from "./staffTableSkeleton";
@@ -33,16 +33,41 @@ const sum = (list: StaffMember[]) => list.reduce((total, p) => total + monthlyCo
  * The page title (with "Add staff member"), the overview cards, the table and the
  * side cards all depend on the staff list, so they live together here.
  */
-export default function StaffPageContent({ initialStaff }: { initialStaff: StaffMember[] }) {
+export default function StaffPageContent({
+	initialStaff,
+	defaultHours = DEFAULT_HOURS,
+	currentUserId,
+	canInviteUsers = false,
+}: {
+	initialStaff: StaffMember[];
+	defaultHours?: number;
+	currentUserId: string;
+	canInviteUsers?: boolean;
+}) {
+	const [prevInitialStaff, setPrevInitialStaff] = useState(initialStaff);
 	const [staff, setStaff] = useState(initialStaff);
+	if (initialStaff !== prevInitialStaff) {
+		setPrevInitialStaff(initialStaff);
+		setStaff(initialStaff);
+	}
+
 	// null = closed, "new" = adding, otherwise the person being edited
 	const [drawer, setDrawer] = useState<StaffMember | "new" | null>(null);
 	const [removing, setRemoving] = useState<StaffMember | null>(null);
+	const [removeAppAccess, setRemoveAppAccess] = useState(false);
+	const [removingBusy, setRemovingBusy] = useState(false);
 
 	const production = staff.filter((p) => p.team === "Production");
 	const backend = staff.filter((p) => p.team === "Non-production");
 	const rates = production.map((p) => p.rate);
 	const hours = production.reduce((total, p) => total + p.hoursPerMonth, 0);
+	const distinctProdHours = new Set(production.map((p) => p.hoursPerMonth));
+	const hoursNote =
+		production.length === 0
+			? "No production staff"
+			: distinctProdHours.size === 1
+				? `${production.length} production staff × ${production[0].hoursPerMonth} hours`
+				: `Across ${production.length} production staff`;
 
 	const overview: OverviewItem[] = [
 		{
@@ -67,11 +92,18 @@ export default function StaffPageContent({ initialStaff }: { initialStaff: Staff
 		{
 			label: "Workshop hours a month",
 			value: `${hours.toLocaleString("en-NG")} h`,
-			note: `${production.length} production staff × ${DEFAULT_HOURS} hours`,
+			note: hoursNote,
 		},
 	];
 
-	const roleRates = PRODUCTION_ROLES.map((role) => {
+	const productionRoleNames = [
+		...PRODUCTION_ROLES,
+		...production
+			.map((p) => p.role)
+			.filter((role, i, arr) => !PRODUCTION_ROLES.includes(role) && arr.indexOf(role) === i),
+	];
+
+	const roleRates = productionRoleNames.map((role) => {
 		const people = production.filter((p) => p.role === role);
 		return {
 			role,
@@ -84,6 +116,39 @@ export default function StaffPageContent({ initialStaff }: { initialStaff: Staff
 
 	const editing = drawer && drawer !== "new" ? drawer : undefined;
 	const defaultTeam: StaffTeam = "Production";
+
+	const canAlsoRemoveApp = Boolean(
+		removing?.userId &&
+			canInviteUsers &&
+			removing.userId !== currentUserId &&
+			removing.accountStatus !== "removed",
+	);
+
+	const handleRemove = async () => {
+		if (!removing || removingBusy) return;
+		setRemovingBusy(true);
+		const result = await removeStaffMemberAction(removing.id, {
+			removeAppAccess: canAlsoRemoveApp && removeAppAccess,
+		});
+		setRemovingBusy(false);
+		if (!result.ok) {
+			toast.error(result.message);
+			return;
+		}
+		setStaff((list) => list.filter((p) => p.id !== removing.id));
+		if (result.warning) {
+			toast.warning(result.warning);
+		} else {
+			toast.success(
+				canAlsoRemoveApp && removeAppAccess
+					? `${removing.name} removed from staff and signed out of the app.`
+					: `${removing.name} removed from staff.`,
+			);
+		}
+		setRemoving(null);
+		setRemoveAppAccess(false);
+		setDrawer(null);
+	};
 
 	return (
 		<>
@@ -136,9 +201,9 @@ export default function StaffPageContent({ initialStaff }: { initialStaff: Staff
 					<Card>
 						<h2>Backend team</h2>
 						<p className="text-body text-fg-secondary">
-							{backend.length} people, {wholeNaira(sum(backend))} a month. This goes
-							into the workshop overhead with rent and running costs, and is shared
-							across production hours.
+							{backend.length} {backend.length === 1 ? "person" : "people"},{" "}
+							{wholeNaira(sum(backend))} a month. This goes into the workshop overhead
+							with rent and running costs, and is shared across production hours.
 						</p>
 						<LinkButton href="/cost-rates" size="sm" className="self-start">
 							See workshop overhead
@@ -156,38 +221,39 @@ export default function StaffPageContent({ initialStaff }: { initialStaff: Staff
 					key={editing?.id ?? "new"}
 					person={editing}
 					defaultTeam={defaultTeam}
+					defaultHours={defaultHours}
+					canInviteUsers={canInviteUsers}
 					onClose={() => setDrawer(null)}
-					onRemove={editing ? () => setRemoving(editing) : undefined}
-					onSave={async (draft) => {
-						const result = await saveStaffMemberAction({
-							id: editing?.id,
-							title: draft.title,
-							firstName: draft.firstName,
-							surname: draft.surname,
-							role: draft.role,
-							team: draft.team,
-							phone: draft.phone,
-							email: draft.email,
-							rate: draft.rate,
-							hoursPerMonth: draft.hoursPerMonth,
-							notes: draft.notes,
-						});
-						if (!result.ok) {
-							toast.error(result.message);
-							return;
-						}
-						const saved = result.data;
+					onRemove={
+						editing
+							? () => {
+									setRemoveAppAccess(false);
+									setRemoving(editing);
+								}
+							: undefined
+					}
+					onSaved={(saved, { invited, warning }) => {
 						setStaff((list) =>
 							editing
 								? list.map((p) => (p.id === saved.id ? saved : p))
 								: [...list, saved],
 						);
 						setDrawer(null);
-						toast.success(
-							editing
-								? `${saved.name} saved. New quotes use the new rate from today.`
-								: `${saved.name} added to staff.`,
-						);
+						if (warning) {
+							toast.warning(warning);
+						} else if (invited) {
+							toast.success(
+								editing
+									? `${saved.name} saved and invited to the Quote Automation Tool.`
+									: `${saved.name} added to staff and invited to the Quote Automation Tool.`,
+							);
+						} else {
+							toast.success(
+								editing
+									? `${saved.name} saved. New quotes use the new rate from today.`
+									: `${saved.name} added to staff.`,
+							);
+						}
 					}}
 				/>
 			)}
@@ -195,23 +261,37 @@ export default function StaffPageContent({ initialStaff }: { initialStaff: Staff
 			{removing && (
 				<ConfirmDialog
 					title={`Remove ${removing.name} from staff?`}
-					confirmLabel="Remove from staff"
-					onCancel={() => setRemoving(null)}
-					onConfirm={async () => {
-						const result = await removeStaffMemberAction(removing.id);
-						if (!result.ok) {
-							toast.error(result.message);
-							return;
-						}
-						setStaff((list) => list.filter((p) => p.id !== removing.id));
-						toast.success(`${removing.name} removed from staff.`);
+					confirmLabel={removingBusy ? "Removing…" : "Remove from staff"}
+					busy={removingBusy}
+					onCancel={() => {
 						setRemoving(null);
-						setDrawer(null);
+						setRemoveAppAccess(false);
 					}}
+					onConfirm={handleRemove}
 				>
-					Their rate stops counting in labour or overhead costs for new quotes. Quotes
-					already sent don&apos;t change, and their past records stay. Their sign-in, if
-					they have one, is managed in Team &amp; access.
+					<div className="flex flex-col gap-3">
+						<p>
+							Their rate stops counting in labour or overhead costs for new quotes.
+							Quotes already sent don&apos;t change, and their past records stay.
+						</p>
+						{canAlsoRemoveApp ? (
+							<label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line bg-subtle p-3 text-small text-fg">
+								<input
+									type="checkbox"
+									checked={removeAppAccess}
+									onChange={(e) => setRemoveAppAccess(e.target.checked)}
+									disabled={removingBusy}
+									className="mt-0.5 size-4 accent-accent"
+								/>
+								<span>
+									Also remove their Quote Automation Tool access (signs them out
+									immediately).
+								</span>
+							</label>
+						) : (
+							<p>Their sign-in, if they have one, is managed in Team &amp; access.</p>
+						)}
+					</div>
 				</ConfirmDialog>
 			)}
 		</>

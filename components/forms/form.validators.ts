@@ -19,11 +19,17 @@ export function normalizeNigerianPhone(input: string): string | null {
 }
 
 export const NIGERIAN_PHONE_MESSAGE =
-	"Enter a Nigerian phone number, e.g. 0801 234 5678 or +234 801 234 5678";
-export const PHONE_PLACEHOLDER = "0801 234 5678";
+	"Enter a 10-digit phone number (without the leading 0, e.g. 8012345678)";
+export const PHONE_PLACEHOLDER = "8012345678";
 
 /** Whether `value` is a Nigerian phone number, typed any of the usual ways. */
 export const isPhoneNumber = (value: string) => normalizeNigerianPhone(value) !== null;
+
+/** Strict 10-figure Nigerian phone after +234 (no leading 0), e.g. "+2348012345678". */
+export function isTenDigitNigerianPhone(value: string): boolean {
+	const cleaned = value.trim().replace(/[\s().-]/g, "");
+	return /^\+234[1-9]\d{9}$/.test(cleaned) || /^[1-9]\d{9}$/.test(cleaned);
+}
 
 /** Any phone number, for forms that take numbers from abroad (the website's contact form): digits with an optional leading "+". */
 export const isInternationalPhoneNumber = (value: string) =>
@@ -77,8 +83,8 @@ export const validators = {
 
 	phone: (): RegisterOptions => ({
 		required: "Phone number is required",
-		maxLength: { value: 20, message: "Phone number is too long" },
-		validate: (value: string) => isPhoneNumber(value) || NIGERIAN_PHONE_MESSAGE,
+		maxLength: { value: 24, message: "Phone number is too long" },
+		validate: (value: string) => isTenDigitNigerianPhone(value) || NIGERIAN_PHONE_MESSAGE,
 	}),
 
 	name: (label = "Name"): RegisterOptions => ({

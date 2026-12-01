@@ -1,3 +1,6 @@
+import type { AppRole } from "@/lib/roles";
+import type { StaffAccountStatus } from "@/lib/staffTeamLink";
+
 export type StaffTeam = "Production" | "Non-production";
 
 export type StaffMember = {
@@ -16,6 +19,12 @@ export type StaffMember = {
 	rate: number;
 	hoursPerMonth: number;
 	notes: string;
+	/** Linked app account (auth.users / profiles), or null for payroll-only staff. */
+	userId: string | null;
+	/** Live status of the linked app account, or null when payroll-only. */
+	accountStatus: StaffAccountStatus | null;
+	/** App role assigned in Team & access, or null when payroll-only. */
+	accountRole: AppRole | null;
 };
 
 export const PRODUCTION_ROLES = [

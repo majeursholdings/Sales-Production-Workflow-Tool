@@ -1,0 +1,35 @@
+import type { AppRole } from "@/lib/roles";
+import type { StaffTeam } from "@/lib/staff";
+
+export type StaffAccountStatus = "active" | "invited" | "locked" | "removed";
+
+const STAFF_ROLE_TO_APP_ROLE: Record<string, AppRole> = {
+	"Managing Director": "md",
+	"General Manager": "gm",
+	Accountant: "accounting",
+	"Procurement lead": "procurement",
+	"Customer care": "customer_care",
+	Sales: "sales",
+	"Production lead": "production",
+};
+
+const APP_ROLE_TO_STAFF: Record<AppRole, { team: StaffTeam; role: string }> = {
+	md: { team: "Non-production", role: "Managing Director" },
+	gm: { team: "Non-production", role: "General Manager" },
+	accounting: { team: "Non-production", role: "Accountant" },
+	procurement: { team: "Non-production", role: "Procurement lead" },
+	production: { team: "Production", role: "Production lead" },
+	sales: { team: "Non-production", role: "Sales" },
+	customer_care: { team: "Non-production", role: "Customer care" },
+};
+
+/** Suggests the most fitting app role when inviting a staff member from /staff. */
+export function suggestAppRoleForStaff(staffRole: string, team: StaffTeam): AppRole {
+	if (STAFF_ROLE_TO_APP_ROLE[staffRole]) return STAFF_ROLE_TO_APP_ROLE[staffRole];
+	return team === "Production" ? "production" : "customer_care";
+}
+
+/** Suggests the payroll team & role when adding a new user to /staff from /team. */
+export function suggestStaffForAppRole(appRole: AppRole): { team: StaffTeam; role: string } {
+	return APP_ROLE_TO_STAFF[appRole];
+}

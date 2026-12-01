@@ -146,3 +146,10 @@ export async function getContingency(): Promise<number> {
 	const settings = await loadOverheadSettings();
 	return Number(settings?.contingency_percent ?? 5);
 }
+
+/** Monthly workshop hours per production person configured in `overhead_settings`. */
+export async function getDefaultStaffHours(): Promise<number> {
+	const settings = await loadOverheadSettings();
+	const hours = Number(settings?.hours_per_production_person);
+	return Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_HOURS;
+}

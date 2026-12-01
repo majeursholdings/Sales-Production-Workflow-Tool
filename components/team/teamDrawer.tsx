@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useForm, useWatch } from "react-hook-form";
 import { Button } from "@/components/common/buttons";
 import { Drawer } from "@/components/common/drawer";
@@ -126,6 +127,20 @@ export default function TeamDrawer({
 					className="mb-4 rounded-md border border-danger-line bg-danger-subtle px-3.5 py-2.5 text-small text-danger-fg"
 				>
 					{serverError}
+				</div>
+			)}
+
+			{member.staffId && member.staffRole && (
+				<div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-subtle px-3.5 py-2.5 text-small text-fg-secondary">
+					<span>
+						Linked to Staff payroll as{" "}
+						<strong className="text-fg">{member.staffRole}</strong>
+						{member.staffTeam ? ` (${member.staffTeam})` : ""}. Name and phone stay in
+						sync.
+					</span>
+					<Link href="/staff" className="font-bold text-fg hover:underline">
+						View on Staff
+					</Link>
 				</div>
 			)}
 

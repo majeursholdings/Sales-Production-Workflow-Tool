@@ -30,11 +30,13 @@ import { teamTitle } from "./teamTitle";
 export default function TeamPageContent({
 	initialMembers,
 	roleMatrix,
+	defaultHours,
 	currentUserId,
 	canCreateUsers,
 }: {
 	initialMembers: TeamMember[];
 	roleMatrix: RoleMatrixRow[];
+	defaultHours: number;
 	currentUserId: string;
 	canCreateUsers: boolean;
 }) {
@@ -183,6 +185,7 @@ export default function TeamPageContent({
 
 			{adding && canCreateUsers && (
 				<AddPersonCard
+					defaultHours={defaultHours}
 					onCancel={() => setAdding(false)}
 					onAdded={(member, warning) => {
 						setMembers((prev) => [...prev, member]);
@@ -190,10 +193,13 @@ export default function TeamPageContent({
 						if (warning) {
 							toast.warning(warning);
 						} else {
+							const roleText = member.role
+								? ROLE_LABELS[member.role]
+								: "a team member";
 							toast.success(
-								`Invite sent to ${member.email}. ${member.fullName} joins as ${
-									member.role ? ROLE_LABELS[member.role] : "a team member"
-								}.`,
+								member.staffId
+									? `Invite sent to ${member.email} and added ${member.fullName} to Staff payroll (${roleText}).`
+									: `Invite sent to ${member.email}. ${member.fullName} joins as ${roleText}.`,
 							);
 						}
 					}}

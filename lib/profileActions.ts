@@ -8,6 +8,7 @@ import { resolveNotificationPrefs, type NotificationPrefs } from "@/lib/notifica
 import { getCurrentUser } from "@/lib/session";
 import { PROJECT_MEDIA_BUCKET, storageUrlFor } from "@/lib/storage";
 import { removeStorageUrls } from "@/lib/storageServer";
+import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 /** The signed-in person's own profile, avatar and notification choices (row-level security applies). */
@@ -33,6 +34,7 @@ export async function updateProfile(input: z.input<typeof profileSchema>): Promi
 	if (!parsed.success) return { ok: false, message: parsed.error.issues[0].message };
 	const user = await getCurrentUser();
 
+	const fullName = joinName(parsed.data);
 	const supabase = await createClient();
 	const { error } = await supabase
 		.from("profiles")
@@ -40,12 +42,40 @@ export async function updateProfile(input: z.input<typeof profileSchema>): Promi
 			title: parsed.data.title,
 			first_name: parsed.data.firstName,
 			surname: parsed.data.surname,
-			full_name: joinName(parsed.data),
+			full_name: fullName,
 			phone: parsed.data.phone,
 			email_signature: parsed.data.emailSignature,
 		})
 		.eq("id", user.id);
 	if (error) return { ok: false, message: error.message };
+
+	if (hasAdminClient()) {
+		const admin = createAdminClient();
+		const { data: staff } = await admin
+			.from("staff_members")
+			.select("id")
+			.eq("user_id", user.id)
+			.eq("is_active", true)
+			.maybeSingle();
+		if (staff) {
+			const patch: Record<string, string> = {
+				title: parsed.data.title,
+				first_name: parsed.data.firstName,
+				surname: parsed.data.surname,
+				full_name: fullName,
+			};
+			if (parsed.data.phone.trim()) patch.phone = parsed.data.phone.trim();
+			const { error: staffSyncError } = await admin
+				.from("staff_members")
+				.update(patch)
+				.eq("id", staff.id);
+			if (staffSyncError?.code === "23505" && "phone" in patch) {
+				delete patch.phone;
+				await admin.from("staff_members").update(patch).eq("id", staff.id);
+			}
+			revalidatePath("/staff");
+		}
+	}
 
 	revalidatePath("/", "layout");
 	revalidatePath("/settings", "layout");

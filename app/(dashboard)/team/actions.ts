@@ -3,13 +3,24 @@
 import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import {
+	NIGERIAN_PHONE_MESSAGE,
+	isTenDigitNigerianPhone,
+	normalizeNigerianPhone,
+} from "@/components/forms/form.validators";
 import { sendPasswordReset, sendUnlockLink } from "@/lib/email/authEmails";
 import { getPendingInvite, hasPendingInvite, sendInvite } from "@/lib/invites";
 import { isAccountLocked } from "@/lib/loginLock";
-import { APP_ROLES, ROLE_LABELS, isAppRole, isOwnerAppRole, type AppRole } from "@/lib/roles";
-import { requireOwner } from "@/lib/session";
 import { joinName } from "@/lib/names";
 import { nameSchemaParts } from "@/lib/nameSchema";
+import { APP_ROLES, ROLE_LABELS, isAppRole, isOwnerAppRole, type AppRole } from "@/lib/roles";
+import {
+	provisionInvitedAccount,
+	syncLinkedStaffContact,
+	writeUserAuditLog,
+} from "@/lib/server/teamAccount";
+import { requireOwner } from "@/lib/session";
+import { NON_PRODUCTION_ROLES, PRODUCTION_ROLES, type StaffTeam } from "@/lib/staff";
 import type { TeamMember } from "@/lib/team";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
@@ -22,11 +33,33 @@ export type TeamActionResult<T = undefined> =
 
 const roleSchema = z.enum(APP_ROLES);
 
+const staffLinkSchema = z.object({
+	team: z.enum(["Production", "Non-production"]),
+	role: z.string().trim().min(1, "Payroll role is required").max(80),
+	phone: z
+		.string()
+		.trim()
+		.min(1, "Phone number is required")
+		.max(24, "Phone number is too long")
+		.refine(isTenDigitNigerianPhone, NIGERIAN_PHONE_MESSAGE),
+	rate: z
+		.number()
+		.positive("Hourly rate must be above ₦0")
+		.max(10_000_000, "Hourly rate looks too high"),
+	hoursPerMonth: z
+		.number()
+		.positive("Hours per month must be above 0")
+		.max(744, "Hours per month cannot exceed 744"),
+	notes: z.string().trim().max(2000, "Notes must be under 2,000 characters").default(""),
+});
+
 const createMemberSchema = z.object({
 	...nameSchemaParts,
 	email: z.string().trim().toLowerCase().email("Enter a valid work email"),
 	phone: z.string().trim().max(40, "Phone number is too long").optional().default(""),
 	role: roleSchema,
+	/** Optional: also add this person to Staff payroll and link both records. */
+	staff: staffLinkSchema.optional(),
 });
 
 const updateMemberSchema = z.object({
@@ -41,25 +74,12 @@ const toggleActiveSchema = z.object({
 	isActive: z.boolean(),
 });
 
-async function writeAuditLog(params: {
-	actorId: string;
-	action: string;
-	entityId: string;
-	oldValues?: Record<string, unknown> | null;
-	newValues?: Record<string, unknown> | null;
-}) {
-	const supabase = await createClient();
-	const { error } = await supabase.from("audit_logs").insert({
-		actor_id: params.actorId,
-		action: params.action,
-		entity_type: "user",
-		entity_id: params.entityId,
-		old_values: params.oldValues ?? null,
-		new_values: params.newValues ?? null,
-	});
-	if (error) {
-		console.error(`Failed to write audit log (${params.action}):`, error.message);
-	}
+function revalidateStaffRoutes() {
+	revalidatePath("/staff");
+	revalidatePath("/cost-rates");
+	revalidatePath("/furniture-types", "layout");
+	revalidatePath("/quotes/new", "layout");
+	revalidatePath("/work-orders", "layout");
 }
 
 export async function createTeamMemberAction(
@@ -83,116 +103,138 @@ export async function createTeamMemberAction(
 		};
 	}
 
-	const { title, firstName, surname, email, phone, role } = parsed.data;
+	const { title, firstName, surname, email, role, staff: staffInput } = parsed.data;
 	const fullName = joinName({ firstName, surname });
-	const admin = createAdminClient();
+	const supabase = await createClient();
 
-	// No password: they set their own from the invite link (lib/invites.ts)
-	const { data, error } = await admin.auth.admin.createUser({
-		email,
-		email_confirm: true,
-		user_metadata: { full_name: fullName, phone },
-		app_metadata: { role },
-	});
-	if (error || !data.user) {
-		const isDuplicate =
-			error?.code === "email_exists" ||
-			/already\s+(been\s+)?registered|already\s+exists/i.test(error?.message ?? "");
-		return {
-			ok: false,
-			message: isDuplicate
-				? `An account with ${email} already exists.`
-				: (error?.message ?? "Could not create the account."),
-		};
-	}
-	const userId = data.user.id;
-	const createdAt = data.user.created_at ?? new Date().toISOString();
+	let staffPhone = "";
+	if (staffInput) {
+		const validRoles =
+			staffInput.team === "Production" ? PRODUCTION_ROLES : NON_PRODUCTION_ROLES;
+		if (!validRoles.includes(staffInput.role)) {
+			return {
+				ok: false,
+				message: `Pick a ${staffInput.team.toLowerCase()} role for Staff payroll.`,
+			};
+		}
+		const normalized = normalizeNigerianPhone(staffInput.phone);
+		if (!normalized) return { ok: false, message: NIGERIAN_PHONE_MESSAGE };
+		staffPhone = normalized;
 
-	const { error: profileError } = await admin.from("profiles").upsert(
-		{
-			id: userId,
-			full_name: fullName,
-			title,
-			first_name: firstName,
-			surname,
-			email,
-			phone,
-			is_active: true,
-			// Email codes are everyone's default two-step
-			two_step_email: true,
-		},
-		{ onConflict: "id" },
-	);
-	if (profileError) {
-		await admin.auth.admin.deleteUser(userId);
-		return { ok: false, message: profileError.message };
-	}
-
-	const { error: roleError } = await admin.from("user_roles").upsert(
-		{
-			user_id: userId,
-			role,
-			assigned_by: actor.id,
-		},
-		{ onConflict: "user_id" },
-	);
-	if (roleError) {
-		await admin.auth.admin.deleteUser(userId);
-		return { ok: false, message: roleError.message };
+		// Check active staff conflicts before creating the auth account
+		const [{ data: emailMatch }, { data: phoneMatch }] = await Promise.all([
+			supabase
+				.from("staff_members")
+				.select("id")
+				.eq("is_active", true)
+				.ilike("email", email)
+				.maybeSingle(),
+			supabase
+				.from("staff_members")
+				.select("id")
+				.eq("is_active", true)
+				.eq("phone", staffPhone)
+				.maybeSingle(),
+		]);
+		if (emailMatch) {
+			return {
+				ok: false,
+				message: `An active staff member already uses ${email}. Uncheck "Also add to Staff payroll" to link them automatically.`,
+			};
+		}
+		if (phoneMatch) {
+			return {
+				ok: false,
+				message: `Another active staff member already uses ${staffPhone}.`,
+			};
+		}
 	}
 
-	const sent = await sendInvite(userId, email, fullName, {
-		ensurePending: true,
-		invitedBy: { name: actor.name, role: actor.role },
-		assignedRole: ROLE_LABELS[role],
-	});
-
-	await writeAuditLog({
-		actorId: actor.id,
-		action: "user.created",
-		entityId: userId,
-		newValues: {
-			title,
-			first_name: firstName,
-			surname,
-			full_name: fullName,
-			email,
-			phone,
-			role,
-			invite_sent: sent.ok,
-		},
-	});
-
-	revalidatePath("/team");
-
-	const inviteExpiresAt = sent.ok ? sent.expiresAt : (sent.expiresAt ?? null);
-	const member: TeamMember = {
-		id: userId,
-		fullName,
+	const effectivePhone = staffPhone || parsed.data.phone;
+	const provisioned = await provisionInvitedAccount({
+		actor,
 		title,
 		firstName,
 		surname,
 		email,
-		phone,
-		avatarUrl: "",
+		phone: effectivePhone,
 		role,
-		isActive: true,
-		locked: false,
-		invitePending: inviteExpiresAt !== null,
-		inviteExpiresAt,
-		inviteExpired: Boolean(inviteExpiresAt && dayjs(inviteExpiresAt).isBefore(dayjs())),
-		createdAt,
-	};
-
-	if (!sent.ok) {
-		return {
-			ok: true,
-			data: member,
-			warning: `${fullName} was added, but the invite email couldn't be sent (${sent.message}). Use Resend invite from the table once email is ready.`,
-		};
+	});
+	if (!provisioned.ok) {
+		return { ok: false, message: provisioned.message };
 	}
 
-	return { ok: true, data: member };
+	const member: TeamMember = { ...provisioned.member };
+	const warnings: string[] = [];
+	if (provisioned.warning) warnings.push(provisioned.warning);
+
+	if (staffInput) {
+		const staffPayload = {
+			user_id: member.id,
+			full_name: fullName,
+			title,
+			first_name: firstName,
+			surname,
+			role: staffInput.role,
+			team: staffInput.team,
+			phone: staffPhone,
+			email,
+			hourly_rate: Math.round(staffInput.rate * 100) / 100,
+			hours_per_month: Math.round(staffInput.hoursPerMonth * 100) / 100,
+			notes: staffInput.notes,
+		};
+		const { data: staffRow, error: staffError } = await supabase
+			.from("staff_members")
+			.insert(staffPayload)
+			.select("id, team, role")
+			.single();
+
+		if (staffError || !staffRow) {
+			warnings.push(
+				`Account created, but adding to Staff payroll failed (${staffError?.message ?? "unknown error"}). You can add them on the Staff page.`,
+			);
+		} else {
+			member.staffId = staffRow.id as string;
+			member.staffTeam = staffRow.team as StaffTeam;
+			member.staffRole = staffRow.role as string;
+			await supabase.from("audit_logs").insert({
+				actor_id: actor.id,
+				action: "staff.created",
+				entity_type: "staff_member",
+				entity_id: staffRow.id,
+				new_values: staffPayload,
+			});
+			revalidateStaffRoutes();
+		}
+	} else {
+		// If an unlinked active staff row already has this email, link it automatically
+		const { data: existingStaff } = await supabase
+			.from("staff_members")
+			.select("id, team, role")
+			.eq("is_active", true)
+			.is("user_id", null)
+			.ilike("email", email)
+			.maybeSingle();
+		if (existingStaff) {
+			const { error: linkError } = await supabase
+				.from("staff_members")
+				.update({ user_id: member.id })
+				.eq("id", existingStaff.id);
+			if (!linkError) {
+				member.staffId = existingStaff.id as string;
+				member.staffTeam = existingStaff.team as StaffTeam;
+				member.staffRole = existingStaff.role as string;
+				revalidateStaffRoutes();
+			}
+		}
+	}
+
+	revalidatePath("/team");
+	return {
+		ok: true,
+		data: member,
+		warning: warnings.length ? warnings.join(" ") : undefined,
+	};
 }
 
 export async function updateTeamMemberAction(
@@ -293,7 +335,16 @@ export async function updateTeamMemberAction(
 		}
 	}
 
-	await writeAuditLog({
+	const syncedStaff = await syncLinkedStaffContact({
+		userId,
+		title,
+		firstName,
+		surname,
+		fullName,
+		phone,
+	});
+
+	await writeUserAuditLog({
 		actorId: actor.id,
 		action: previousRole !== role ? "user.role_changed" : "user.updated",
 		entityId: userId,
@@ -316,16 +367,23 @@ export async function updateTeamMemberAction(
 	});
 
 	revalidatePath("/team");
+	if (syncedStaff) {
+		revalidateStaffRoutes();
+	}
 	if (userId === actor.id) {
 		revalidatePath("/", "layout");
 	}
 
-	const [locked, pendingInvite] = hasAdminClient()
-		? await Promise.all([
-				isAccountLocked(existingProfile.email),
-				getPendingInvite(existingProfile.id),
-			])
-		: [false, null];
+	const [locked, pendingInvite, { data: linkedStaff }] = await Promise.all([
+		hasAdminClient() ? isAccountLocked(existingProfile.email) : Promise.resolve(false),
+		hasAdminClient() ? getPendingInvite(existingProfile.id) : Promise.resolve(null),
+		supabase
+			.from("staff_members")
+			.select("id, team, role")
+			.eq("user_id", userId)
+			.eq("is_active", true)
+			.maybeSingle(),
+	]);
 
 	return {
 		ok: true,
@@ -346,6 +404,9 @@ export async function updateTeamMemberAction(
 			inviteExpired: Boolean(
 				pendingInvite && dayjs(pendingInvite.expiresAt).isBefore(dayjs()),
 			),
+			staffId: (linkedStaff?.id as string | undefined) ?? null,
+			staffTeam: (linkedStaff?.team as StaffTeam | undefined) ?? null,
+			staffRole: (linkedStaff?.role as string | undefined) ?? null,
 			createdAt: existingProfile.created_at,
 		},
 	};
@@ -420,7 +481,7 @@ export async function setTeamMemberActiveAction(
 		}
 	}
 
-	await writeAuditLog({
+	await writeUserAuditLog({
 		actorId: actor.id,
 		action: isActive ? "user.reactivated" : "user.deactivated",
 		entityId: userId,
@@ -429,6 +490,7 @@ export async function setTeamMemberActiveAction(
 	});
 
 	revalidatePath("/team");
+	revalidatePath("/staff");
 	return { ok: true };
 }
 
@@ -483,7 +545,7 @@ export async function sendTeamPasswordResetAction(userId: string): Promise<TeamA
 	});
 	if (!sent.ok) return sent;
 
-	await writeAuditLog({
+	await writeUserAuditLog({
 		actorId: actor.id,
 		action: "user.password_reset_sent",
 		entityId: profile.id,
@@ -538,13 +600,14 @@ export async function unlockTeamMemberAction(
 		unlockedBy: { name: actor.name, role: actor.role },
 	});
 
-	await writeAuditLog({
+	await writeUserAuditLog({
 		actorId: actor.id,
 		action: "user.unlocked",
 		entityId: parsed.data,
 		newValues: { email, link_sent: sent.ok },
 	});
 	revalidatePath("/team");
+	revalidatePath("/staff");
 
 	if (!sent.ok) {
 		return {
@@ -588,12 +651,13 @@ export async function resendInviteAction(
 	});
 	if (!sent.ok) return { ok: false, message: sent.message };
 
-	await writeAuditLog({
+	await writeUserAuditLog({
 		actorId: actor.id,
 		action: "user.invite_resent",
 		entityId: user.id,
 		newValues: { email: user.email, expires_at: sent.expiresAt },
 	});
 	revalidatePath("/team");
+	revalidatePath("/staff");
 	return { ok: true, data: { inviteExpiresAt: sent.expiresAt } };
 }

@@ -257,6 +257,8 @@ export const FormField = <T extends FieldValues = FieldValues>({
 	switch (field.type) {
 		case "password":
 			return wrapper(<PasswordInput field={field} register={register} error={error} />);
+		case "tel":
+			return wrapper(<PhoneInput field={field} control={control} register={register} error={error} />);
 		case "date":
 			return wrapper(<DateInput field={field} control={control} error={error} />);
 		case "datetime":
@@ -407,6 +409,112 @@ export const TextInput = <T extends FieldValues = FieldValues>({
 				)}
 			/>
 		</div>
+	);
+};
+
+// Phone — country code prefix ("+234") in a single bordered input shell.
+// Accepts 10 national digits (figures only) after the prefix, strips pasted "+234"/leading "0",
+// and stores either "" (when cleared) or "<countryCode><digits>" (e.g. "+2348012345678").
+const DEFAULT_PHONE_COUNTRY_CODE = "+234";
+const PHONE_NATIONAL_DIGITS = 10;
+
+function extractPhoneDigits(raw: string, code: string): string {
+	const trimmedStart = raw.trimStart();
+	let rest = trimmedStart;
+	if (trimmedStart.startsWith(code)) {
+		rest = trimmedStart.slice(code.length);
+	} else {
+		const codeDigits = code.replace(/\D/g, "");
+		const allDigits = trimmedStart.replace(/\D/g, "");
+		if (codeDigits && allDigits.startsWith(codeDigits) && allDigits.length >= codeDigits.length + PHONE_NATIONAL_DIGITS) {
+			rest = allDigits.slice(codeDigits.length);
+		}
+	}
+	let digits = rest.replace(/\D/g, "");
+	// If someone pastes an 11-digit local Nigerian number ("08012345678"), drop the trunk "0".
+	if (code === "+234" && digits.length === PHONE_NATIONAL_DIGITS + 1 && digits.startsWith("0")) {
+		digits = digits.slice(1);
+	}
+	return digits.slice(0, PHONE_NATIONAL_DIGITS);
+}
+
+function phonePlaceholderFor(placeholder: string | undefined, code: string): string {
+	const digits = extractPhoneDigits(placeholder ?? "8012345678", code);
+	return digits || "8012345678";
+}
+
+const PhoneInput = <T extends FieldValues = FieldValues>({
+	field,
+	control,
+	register,
+	error,
+}: ControllerProps<T> & { register: UseFormRegister<T> }) => {
+	const code = field.countryCode ?? DEFAULT_PHONE_COUNTRY_CODE;
+	if (!code) {
+		return <TextInput field={field} register={register} error={error} />;
+	}
+
+	return (
+		<Controller
+			name={field.name as Path<T>}
+			control={control}
+			defaultValue={(field.defaultValue ?? "") as PathValue<T, Path<T>>}
+			rules={selectRules<T>(field)}
+			render={({ field: ctrl }) => {
+				const raw = String(ctrl.value ?? "");
+				const displayValue = extractPhoneDigits(raw, code);
+
+				return (
+					<div
+						className={cn(
+							"flex h-10 w-full items-stretch overflow-hidden rounded-md border border-line-control bg-surface",
+							"focus-within:border-focus focus-within:ring-1 focus-within:ring-focus",
+							error &&
+								"border-danger-fg focus-within:border-danger-fg focus-within:ring-danger-fg",
+							(field.disabled || field.readOnly) &&
+								"border-line bg-subtle text-fg-tertiary",
+						)}
+					>
+						<span
+							aria-hidden="true"
+							className="flex shrink-0 items-center border-r border-line bg-subtle px-3 text-body font-medium text-fg-secondary tabular select-none"
+						>
+							{code}
+						</span>
+						<input
+							id={field.id ?? field.name}
+							ref={ctrl.ref}
+							name={ctrl.name}
+							type="tel"
+							inputMode="numeric"
+							autoComplete={field.autoComplete ?? "tel-national"}
+							autoFocus={field.autoFocus}
+							placeholder={phonePlaceholderFor(field.placeholder, code)}
+							aria-label={field.label ? undefined : field.placeholder}
+							aria-invalid={!!error || undefined}
+							aria-describedby={describedBy(field, error)}
+							maxLength={field.maxLength ?? PHONE_NATIONAL_DIGITS + 6}
+							readOnly={field.readOnly}
+							disabled={field.disabled}
+							value={displayValue}
+							onChange={(e) => {
+								const digits = extractPhoneDigits(e.target.value, code);
+								ctrl.onChange(digits ? `${code}${digits}` : "");
+							}}
+							onBlur={() => {
+								ctrl.onBlur();
+							}}
+							className={cn(
+								"min-w-0 flex-1 bg-transparent px-3 text-fg outline-none placeholder:text-fg-tertiary tabular",
+								field.disabled && "cursor-not-allowed text-fg-tertiary",
+								field.readOnly && "cursor-default",
+							)}
+							{...field.inputProps}
+						/>
+					</div>
+				);
+			}}
+		/>
 	);
 };
 

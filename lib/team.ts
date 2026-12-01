@@ -2,6 +2,7 @@ import dayjs from "dayjs";
 import { APP_PERMISSIONS, isAppRole, type AppPermission, type AppRole } from "@/lib/roles";
 import { buildRoleMatrix, type RoleMatrixRow } from "@/lib/rolePermissionMatrix";
 import { requireOwner } from "@/lib/session";
+import type { StaffTeam } from "@/lib/staff";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
@@ -25,6 +26,12 @@ export type TeamMember = {
 	inviteExpiresAt: string | null;
 	/** True when the pending invite link is past its 48-hour expiry. */
 	inviteExpired: boolean;
+	/** Linked active staff_members row id, or null if not on workshop payroll. */
+	staffId: string | null;
+	/** Payroll team for the linked staff record, or null. */
+	staffTeam: StaffTeam | null;
+	/** Payroll role for the linked staff record, or null. */
+	staffRole: string | null;
 	createdAt: string;
 };
 
@@ -68,6 +75,7 @@ export async function getTeamMembers(): Promise<TeamMember[]> {
 	const [
 		{ data: profiles, error: profilesError },
 		{ data: roles, error: rolesError },
+		{ data: staffRows, error: staffError },
 		locked,
 		invited,
 	] = await Promise.all([
@@ -78,6 +86,11 @@ export async function getTeamMembers(): Promise<TeamMember[]> {
 			)
 			.order("created_at", { ascending: true }),
 		supabase.from("user_roles").select("user_id, role"),
+		supabase
+			.from("staff_members")
+			.select("id, user_id, team, role")
+			.eq("is_active", true)
+			.not("user_id", "is", null),
 		lockedEmails(),
 		pendingInviteMap(),
 	]);
@@ -88,6 +101,9 @@ export async function getTeamMembers(): Promise<TeamMember[]> {
 	if (rolesError) {
 		throw new Error(`Failed to load user roles: ${rolesError.message}`);
 	}
+	if (staffError) {
+		console.error("Failed to load linked staff records:", staffError.message);
+	}
 
 	const roleByUser = new Map<string, AppRole>();
 	for (const row of roles ?? []) {
@@ -96,9 +112,21 @@ export async function getTeamMembers(): Promise<TeamMember[]> {
 		}
 	}
 
+	const staffByUser = new Map<string, { id: string; team: StaffTeam; role: string }>();
+	for (const row of staffRows ?? []) {
+		if (row.user_id) {
+			staffByUser.set(row.user_id as string, {
+				id: row.id as string,
+				team: row.team as StaffTeam,
+				role: row.role as string,
+			});
+		}
+	}
+
 	const now = dayjs();
 	return (profiles ?? []).map((p) => {
 		const inviteExpiresAt = invited.get(p.id) ?? null;
+		const linkedStaff = staffByUser.get(p.id);
 		return {
 			id: p.id,
 			fullName: p.full_name,
@@ -114,6 +142,9 @@ export async function getTeamMembers(): Promise<TeamMember[]> {
 			invitePending: inviteExpiresAt !== null,
 			inviteExpiresAt,
 			inviteExpired: Boolean(inviteExpiresAt && dayjs(inviteExpiresAt).isBefore(now)),
+			staffId: linkedStaff?.id ?? null,
+			staffTeam: linkedStaff?.team ?? null,
+			staffRole: linkedStaff?.role ?? null,
 			createdAt: p.created_at,
 		};
 	});

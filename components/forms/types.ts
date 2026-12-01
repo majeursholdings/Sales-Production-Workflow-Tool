@@ -56,6 +56,8 @@ export type FormFieldConfig = {
 	loadOptions?: () => Promise<SelectOption[]>;
 	emptyMessage?: string; // for combobox — shown when no option matches the search
 	currencySymbol?: string; // for amount — defaults to DEFAULT_CURRENCY_SYMBOL ($)
+	/** Leading country dialing code for "tel" fields (defaults to "+234"; set "" to omit). */
+	countryCode?: string;
 	rows?: number; // for textarea
 	height?: number;
 	min?: number | string;

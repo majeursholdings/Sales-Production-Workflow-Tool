@@ -70,6 +70,9 @@ export async function saveOverheadsAction(
 
 	updateTag(CACHE_TAGS.overheadSettings);
 	revalidatePath("/cost-rates");
+	revalidatePath("/staff");
+	revalidatePath("/furniture-types", "layout");
+	revalidatePath("/quotes/new", "layout");
 	return { ok: true };
 }
 
