@@ -1,9 +1,15 @@
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { callModel, extractJson, type ModelImage } from "@/lib/ai/callModel";
+import { callModel, extractJson, type ModelImage, type ModelUsage } from "@/lib/ai/callModel";
 import { fail, type ActionResult } from "@/lib/actionResult";
 import { PROVIDER_INFO } from "@/lib/aiProviders";
 import type { AgentRules } from "@/lib/companySettings";
-import type { DesignPart, DesignResult, DesignScope } from "@/lib/customDesign";
+import {
+	assessDesign,
+	type DesignPart,
+	type DesignResult,
+	type DesignScope,
+} from "@/lib/customDesign";
 import { getAiRuntime, type AiRuntime } from "@/lib/data/aiSettings";
 import { getCompanyConfig } from "@/lib/data/companySettings";
 import { getFurnitureCosting } from "@/lib/data/furnitureTypes";
@@ -11,6 +17,7 @@ import { getInventory } from "@/lib/data/procurement";
 import type { FurnitureCategory, InventoryPart } from "@/lib/furnitureTypes";
 import { availableOf } from "@/lib/inventory";
 import { PROJECT_MEDIA_BUCKET, objectPathFromUrl, resolvePhotoType } from "@/lib/storage";
+import { createAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 /** What the custom design page sends the parts agent. */
@@ -23,6 +30,8 @@ export type PartsAgentRequest = {
 	description: string;
 	size: string;
 	quantity: number;
+	/** Who triggered the run, when already resolved by the server action. */
+	actor?: { id: string; name: string };
 };
 
 // ─── Photos ──────────────────────────────────────────────────────────────────
@@ -193,6 +202,104 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 const pct = (n: number) => Math.round(clamp(n, 0, 100));
 const lower = (s: string) => s.toLowerCase();
 
+// ─── Run persistence ─────────────────────────────────────────────────────────
+
+type RunRecordInput = {
+	actor: { id: string | null; name: string };
+	rt: AiRuntime;
+	req: PartsAgentRequest;
+	thresholdUsed: number;
+	status: "succeeded" | "failed";
+	durationMs: number;
+	usage?: ModelUsage;
+	errorCode?: string | null;
+	errorMessage?: string | null;
+	result?: DesignResult;
+	metrics?: {
+		category: string;
+		partsCount: number;
+		materialPartsCount: number;
+		matchedPartsCount: number;
+		missingPartsCount: number;
+		lowConfidenceCount: number;
+		avgConfidence: number | null;
+		readyForQuote: boolean;
+		estimatedCost: number | null;
+		estimatedPrice: number | null;
+	};
+};
+
+async function recordAgentRun(input: RunRecordInput): Promise<string | null> {
+	try {
+		const admin = createAdminClient();
+		const { data, error } = await admin
+			.from("ai_agent_runs")
+			.insert({
+				actor_id: input.actor.id,
+				actor_name: input.actor.name,
+				provider: input.rt.provider,
+				model: input.rt.model,
+				temperature: input.rt.temperature,
+				max_output_tokens: input.rt.maxOutputTokens,
+				threshold_used: input.thresholdUsed,
+				status: input.status,
+				error_code: input.errorCode ?? null,
+				error_message: input.errorMessage ?? null,
+				duration_ms: Math.max(0, Math.round(input.durationMs)),
+				input_tokens: input.usage?.inputTokens ?? null,
+				output_tokens: input.usage?.outputTokens ?? null,
+				total_tokens: input.usage?.totalTokens ?? null,
+				scope: input.req.scope,
+				target_id: input.req.target?.id ?? null,
+				target_name: input.req.target?.name ?? null,
+				description: input.req.description,
+				size: input.req.size,
+				quantity: input.req.quantity,
+				images: input.req.images,
+				photo_count: input.req.images.length,
+				title: input.result?.title ?? "",
+				category: input.metrics?.category ?? "",
+				parts_count: input.metrics?.partsCount ?? 0,
+				material_parts_count: input.metrics?.materialPartsCount ?? 0,
+				matched_parts_count: input.metrics?.matchedPartsCount ?? 0,
+				missing_parts_count: input.metrics?.missingPartsCount ?? 0,
+				low_confidence_count: input.metrics?.lowConfidenceCount ?? 0,
+				avg_confidence: input.metrics?.avgConfidence ?? null,
+				ready_for_quote: input.metrics?.readyForQuote ?? false,
+				estimated_cost: input.metrics?.estimatedCost ?? null,
+				estimated_price: input.metrics?.estimatedPrice ?? null,
+				result: input.result ?? null,
+			})
+			.select("id")
+			.single();
+		if (error) return null;
+		revalidatePath("/ai-agent");
+		return (data?.id as string | undefined) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+async function resolveActor(
+	provided?: PartsAgentRequest["actor"],
+): Promise<{ id: string | null; name: string }> {
+	if (provided) return provided;
+	try {
+		const supabase = await createClient();
+		const { data: auth } = await supabase.auth.getUser();
+		const id = auth.user?.id ?? null;
+		if (!id) return { id: null, name: "" };
+		const { data: profile } = await supabase
+			.from("profiles")
+			.select("full_name")
+			.eq("id", id)
+			.maybeSingle();
+		return { id, name: (profile?.full_name as string | undefined) ?? "" };
+	} catch {
+		return { id: null, name: "" };
+	}
+}
+
 // ─── The agent ───────────────────────────────────────────────────────────────
 
 /**
@@ -201,16 +308,20 @@ const lower = (s: string) => s.toLowerCase();
  * rate in the result comes from the database, never from the model.
  */
 export async function runPartsAgent(req: PartsAgentRequest): Promise<ActionResult<DesignResult>> {
+	const startedAt = Date.now();
+	const elapsed = () => Math.max(0, Date.now() - startedAt);
+
 	const ai = await getAiRuntime();
 	if (!ai.ok) return ai;
 	const rt = ai.runtime;
 	const label = PROVIDER_INFO[rt.provider].label;
 
-	const [costing, config, stockLevels] = await Promise.all([
+	const [costing, config, stockLevels, actor] = await Promise.all([
 		getFurnitureCosting(),
 		getCompanyConfig(),
 		// Reorder levels, for "low stock"; roles that can't see inventory just don't get the flag
 		getInventory().catch(() => null),
+		resolveActor(req.actor),
 	]);
 	const rules = config.agent;
 	const { categories, inventory, rates } = costing;
@@ -219,7 +330,19 @@ export async function runPartsAgent(req: PartsAgentRequest): Promise<ActionResul
 		: null;
 
 	const photos = await loadImages(req.images, rt);
-	if (!photos.ok) return photos;
+	if (!photos.ok) {
+		await recordAgentRun({
+			actor,
+			rt,
+			req,
+			thresholdUsed: rules.threshold,
+			status: "failed",
+			durationMs: elapsed(),
+			errorCode: "image_error",
+			errorMessage: photos.message,
+		});
+		return photos;
+	}
 
 	const reply = await callModel(rt, {
 		system: [
@@ -241,11 +364,36 @@ export async function runPartsAgent(req: PartsAgentRequest): Promise<ActionResul
 		images: photos.data,
 		json: true,
 	});
-	if (!reply.ok) return reply;
+	if (!reply.ok) {
+		await recordAgentRun({
+			actor,
+			rt,
+			req,
+			thresholdUsed: rules.threshold,
+			status: "failed",
+			durationMs: reply.durationMs,
+			usage: reply.usage,
+			errorCode: reply.code,
+			errorMessage: reply.message,
+		});
+		return reply;
+	}
 
 	const parsed = replySchema.safeParse(extractJson(reply.text));
 	if (!parsed.success) {
-		return fail(`${label} answered, but not with a parts list the app can read. Try again.`);
+		const message = `${label} answered, but not with a parts list the app can read. Try again.`;
+		await recordAgentRun({
+			actor,
+			rt,
+			req,
+			thresholdUsed: rules.threshold,
+			status: "failed",
+			durationMs: reply.durationMs,
+			usage: reply.usage,
+			errorCode: "parse_error",
+			errorMessage: message,
+		});
+		return fail(message);
 	}
 	const out = parsed.data;
 
@@ -339,9 +487,19 @@ export async function runPartsAgent(req: PartsAgentRequest): Promise<ActionResul
 	});
 
 	if (parts.length === 0) {
-		return fail(
-			`${label} couldn't find any parts it could match. Try a clearer, front-on photo or add a description.`,
-		);
+		const message = `${label} couldn't find any parts it could match. Try a clearer, front-on photo or add a description.`;
+		await recordAgentRun({
+			actor,
+			rt,
+			req,
+			thresholdUsed: rules.threshold,
+			status: "failed",
+			durationMs: reply.durationMs,
+			usage: reply.usage,
+			errorCode: "no_parts",
+			errorMessage: message,
+		});
+		return fail(message);
 	}
 
 	// Labour, machines and overhead, at today's rates from Staff, Machines and Cost rates
@@ -431,19 +589,56 @@ export async function runPartsAgent(req: PartsAgentRequest): Promise<ActionResul
 			.join(" "),
 	};
 
+	const assessment = assessDesign(result, {}, rules);
+	const matchedPartsCount = parts.filter((p) => p.kind === "stock").length;
+	const missingPartsCount = parts.filter((p) => p.kind === "missing").length;
+	const lowConfidenceCount = result.parts.filter((p) => p.confidence < rules.threshold).length;
+	const avgConfidence =
+		result.parts.length > 0
+			? Math.round(
+					(result.parts.reduce((sum, p) => sum + p.confidence, 0) / result.parts.length) *
+						100,
+				) / 100
+			: null;
+
+	const runId = await recordAgentRun({
+		actor,
+		rt,
+		req,
+		thresholdUsed: rules.threshold,
+		status: "succeeded",
+		durationMs: reply.durationMs,
+		usage: reply.usage,
+		result,
+		metrics: {
+			category: category?.name ?? out.category,
+			partsCount: result.parts.length,
+			materialPartsCount: parts.length,
+			matchedPartsCount,
+			missingPartsCount,
+			lowConfidenceCount,
+			avgConfidence,
+			readyForQuote: assessment.ready,
+			estimatedCost: Math.round(assessment.cost * 100) / 100,
+			estimatedPrice: Math.round(assessment.price * 100) / 100,
+		},
+	});
+	if (runId) result.runId = runId;
+
 	// Who ran the agent, on which model: for cost tracking
 	const supabase = await createClient();
-	const { data: auth } = await supabase.auth.getUser();
 	await supabase.from("audit_logs").insert({
-		actor_id: auth.user?.id ?? null,
+		actor_id: actor.id,
 		action: "custom_design.agent_run",
 		entity_type: "custom_design",
-		entity_id: req.target?.id ?? "new",
+		entity_id: runId ?? req.target?.id ?? "new",
 		new_values: {
 			provider: rt.provider,
 			model: rt.model,
 			photos: photos.data.length,
 			parts: result.parts.length,
+			duration_ms: reply.durationMs,
+			total_tokens: reply.usage.totalTokens,
 		},
 	});
 
@@ -460,5 +655,5 @@ export async function testAiProvider(rt: AiRuntime): Promise<ActionResult> {
 		timeoutMs: 30_000,
 	});
 	// A cut-off or empty reply still proves the key and model work
-	return reply.ok || reply.code ? { ok: true } : reply;
+	return reply.ok || reply.code === "cut" || reply.code === "empty" ? { ok: true } : reply;
 }

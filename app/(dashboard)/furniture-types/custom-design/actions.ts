@@ -68,5 +68,6 @@ export async function buildPartsListAction(
 		description: r.description,
 		size: r.size,
 		quantity: r.quantity,
+		actor: { id: actor.id, name: actor.name },
 	});
 }

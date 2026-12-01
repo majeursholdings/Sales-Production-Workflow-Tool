@@ -197,6 +197,7 @@ export default function CustomDesignFlow({
 				notes: result.description,
 				images: result.images,
 				parts: partsForProcurement(result, form.getValues("choices")),
+				agentRunId: result.runId ?? null,
 			});
 			if (!res.ok) {
 				toast.error(res.message);

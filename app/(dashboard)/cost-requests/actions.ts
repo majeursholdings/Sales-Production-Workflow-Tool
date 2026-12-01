@@ -24,6 +24,7 @@ const NOT_OPEN = "This request is already closed. Refresh to see its latest stat
 
 function revalidateRequests(stockChanged = false) {
 	revalidatePath("/cost-requests");
+	revalidatePath("/ai-agent");
 	if (stockChanged) {
 		revalidatePath("/inventory");
 		revalidatePath("/suppliers", "layout");
@@ -49,7 +50,10 @@ const partSchema = z.object({
 	confidence: z.number().int().min(0).max(100),
 	kind: z.enum(["stock", "missing", "priced"]).default("stock"),
 	note: z.string().trim().optional(),
-	pin: z.tuple([z.number().min(0).max(100), z.number().min(0).max(100)]).nullable().default(null),
+	pin: z
+		.tuple([z.number().min(0).max(100), z.number().min(0).max(100)])
+		.nullable()
+		.default(null),
 	doubt: z.string().trim().optional(),
 	askedToAdd: z.boolean().default(false),
 	suggestion: z
@@ -93,6 +97,7 @@ const requestSchema = z.object({
 		.max(6)
 		.default([]),
 	parts: z.array(partSchema).min(1, "The parts list is empty"),
+	agentRunId: z.uuid().nullable().optional(),
 });
 
 export type NewCostRequest = z.input<typeof requestSchema>;
@@ -154,13 +159,18 @@ export async function createCostRequestAction(
 	if (error) return fail(error.message);
 	const id = data as string;
 
-	await supabase.from("audit_logs").insert({
-		actor_id: actor.id,
-		action: "cost_request.created",
-		entity_type: "cost_request",
-		entity_id: id,
-		new_values: { quote: r.quote, title: r.title, parts: r.parts.length },
-	});
+	await Promise.all([
+		r.agentRunId
+			? supabase.from("ai_agent_runs").update({ cost_request_id: id }).eq("id", r.agentRunId)
+			: null,
+		supabase.from("audit_logs").insert({
+			actor_id: actor.id,
+			action: "cost_request.created",
+			entity_type: "cost_request",
+			entity_id: id,
+			new_values: { quote: r.quote, title: r.title, parts: r.parts.length },
+		}),
+	]);
 
 	revalidateRequests();
 	return { ok: true, data: { id } };

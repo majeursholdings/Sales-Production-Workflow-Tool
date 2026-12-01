@@ -20,6 +20,8 @@ export type DesignPart = RequestPart & {
 
 /** The agent's parts list for one design, per piece. */
 export type DesignResult = {
+	/** Saved ai_agent_runs.id for linking a cost request and auditing history. */
+	runId?: string;
 	/** What the agent calls the piece, e.g. "Curved channel-tufted sofa". */
 	title: string;
 	scope: DesignScope;

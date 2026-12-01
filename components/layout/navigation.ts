@@ -1,5 +1,6 @@
 import {
 	Armchair,
+	Bot,
 	Calculator,
 	Cog,
 	FileText,
@@ -34,7 +35,8 @@ export type NavKey =
 	| "pricing"
 	| "costs"
 	| "staff"
-	| "team";
+	| "team"
+	| "aiAgent";
 
 export type NavItem = {
 	label: string;
@@ -87,6 +89,7 @@ export const NAV_ITEMS: Record<NavKey, NavItem> = {
 	costs: { label: "Cost rates", shortLabel: "Costs", href: "/cost-rates", icon: Calculator },
 	staff: { label: "Staff", shortLabel: "Staff", href: "/staff", icon: UserPlus },
 	team: { label: "Team & access", shortLabel: "Team", href: "/team", icon: ShieldCheck },
+	aiAgent: { label: "AI agent", shortLabel: "AI agent", href: "/ai-agent", icon: Bot },
 };
 
 export type NavGroup = { label: string; keys: NavKey[] };
@@ -98,7 +101,7 @@ export const NAV_GROUPS: NavGroup[] = [
 	{ label: "Finance", keys: ["finance", "invoices"] },
 	{ label: "Production", keys: ["workOrders", "types", "machines"] },
 	{ label: "Stock & purchasing", keys: ["inventory", "requests", "suppliers", "purchaseOrders"] },
-	{ label: "Admin", keys: ["pricing", "costs", "staff", "team"] },
+	{ label: "Admin", keys: ["pricing", "costs", "staff", "team", "aiAgent"] },
 ];
 
 const ALL_KEYS = Object.keys(NAV_ITEMS) as NavKey[];

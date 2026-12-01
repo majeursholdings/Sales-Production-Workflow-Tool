@@ -26,7 +26,8 @@ export const ROLE_DESCRIPTIONS: Record<AppRole, string> = {
 	accounting: "Pricing rules, cost rates, staff payroll, invoices, payments, and audit logs.",
 	procurement:
 		"Materials, suppliers, stock receiving, purchase orders, custom cost requests, and adding or editing furniture templates.",
-	production: "Job cards, furniture templates (add, edit, delete), machines, and stock quantities (no prices).",
+	production:
+		"Job cards, furniture templates (add, edit, delete), machines, and stock quantities (no prices).",
 	sales: "Build and send quotes, manage clients, and view furniture templates.",
 	customer_care: "Build and send quotes, manage clients, and view furniture templates.",
 };
@@ -149,6 +150,7 @@ const ROUTE_ROLE_RULES: Array<{ prefix: string; roles: readonly AppRole[] }> = [
 	{ prefix: "/settings/agent", roles: ["md", "gm", "accounting"] },
 	{ prefix: "/settings/sending", roles: ["md", "gm", "accounting"] },
 	{ prefix: "/team", roles: ["md", "gm"] },
+	{ prefix: "/ai-agent", roles: ["md", "gm"] },
 	{ prefix: "/pricing", roles: ["md", "gm", "accounting"] },
 	{ prefix: "/cost-rates", roles: ["md", "gm", "accounting"] },
 	{ prefix: "/staff", roles: ["md", "gm", "accounting"] },
