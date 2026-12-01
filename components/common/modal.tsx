@@ -12,6 +12,7 @@ export function ConfirmDialog({
 	children,
 	confirmLabel = "Delete",
 	cancelLabel = "Cancel",
+	busy = false,
 	onConfirm,
 	onCancel,
 }: {
@@ -19,14 +20,15 @@ export function ConfirmDialog({
 	children: ReactNode;
 	confirmLabel?: string;
 	cancelLabel?: string;
+	busy?: boolean;
 	onConfirm: () => void;
 	onCancel: () => void;
 }) {
 	return (
 		<div
 			className="fixed inset-0 z-40 grid place-items-center bg-[rgb(33_29_26/0.45)] p-6 print:hidden"
-			onClick={onCancel}
-			onKeyDown={(e) => e.key === "Escape" && onCancel()}
+			onClick={() => !busy && onCancel()}
+			onKeyDown={(e) => e.key === "Escape" && !busy && onCancel()}
 		>
 			<div
 				role="alertdialog"
@@ -55,10 +57,10 @@ export function ConfirmDialog({
 				<h2 className="text-lg leading-snug">{title}</h2>
 				<div className="text-body text-fg-secondary">{children}</div>
 				<div className="flex flex-wrap justify-end gap-3">
-					<Button autoFocus onClick={onCancel}>
+					<Button autoFocus onClick={onCancel} disabled={busy}>
 						{cancelLabel}
 					</Button>
-					<Button variant="danger-solid" onClick={onConfirm}>
+					<Button variant="danger-solid" onClick={onConfirm} disabled={busy}>
 						{confirmLabel}
 					</Button>
 				</div>

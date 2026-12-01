@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
+import dayjs from "dayjs";
 import { appUrl } from "@/lib/appUrl";
-import { sendEmail, TOO_SOON, canSendTo, type SendResult } from "@/lib/email/mailer";
+import { getEmailBranding } from "@/lib/data/companySettings";
+import { sendEmail, TOO_SOON, canSendTo, formatSender } from "@/lib/email/mailer";
 import { inviteEmail } from "@/lib/email/templates";
 import { tokenHash } from "@/lib/trustedDevices";
 import { createAdminClient } from "@/utils/supabase/admin";
@@ -15,28 +17,63 @@ import { createAdminClient } from "@/utils/supabase/admin";
 
 export const INVITE_HOURS = 48;
 
-/** Issues a fresh invite link (replacing any earlier one) and emails it. */
+export type SendInviteResult =
+	| { ok: true; expiresAt: string }
+	| { ok: false; message: string; expiresAt?: string };
+
+/**
+ * Issues a fresh invite link (replacing any earlier one) and emails it.
+ * When `ensurePending` is true (initial account creation), the `pending_invites`
+ * row is persisted before checking the send throttle so the account is always
+ * tracked as awaiting password setup even if email delivery fails.
+ */
 export async function sendInvite(
 	userId: string,
 	email: string,
 	fullName: string,
-): Promise<SendResult> {
-	if (!(await canSendTo(email, "invite"))) return { ok: false, message: TOO_SOON };
+	{
+		ensurePending = false,
+		invitedBy,
+		assignedRole,
+	}: {
+		ensurePending?: boolean;
+		invitedBy?: { name: string; role?: string };
+		assignedRole?: string;
+	} = {},
+): Promise<SendInviteResult> {
+	if (!ensurePending && !(await canSendTo(email, "invite"))) {
+		return { ok: false, message: TOO_SOON };
+	}
 
 	const token = randomBytes(32).toString("base64url");
-	const expiresAt = new Date(Date.now() + INVITE_HOURS * 60 * 60 * 1000);
+	const now = dayjs();
+	const expiresAt = now.add(INVITE_HOURS, "hour").toISOString();
 	const { error } = await createAdminClient()
 		.from("pending_invites")
 		.upsert({
 			user_id: userId,
 			token_hash: tokenHash(token),
-			expires_at: expiresAt.toISOString(),
-			created_at: new Date().toISOString(),
+			expires_at: expiresAt,
+			created_at: now.toISOString(),
 		});
 	if (error) return { ok: false, message: error.message };
 
-	const link = `${await appUrl()}/auth/invite?token=${token}`;
-	return sendEmail(inviteEmail(email, fullName, link));
+	if (ensurePending && !(await canSendTo(email, "invite"))) {
+		return { ok: false, message: TOO_SOON, expiresAt };
+	}
+
+	const [baseUrl, branding] = await Promise.all([appUrl(), getEmailBranding()]);
+	const link = `${baseUrl}/auth/invite?token=${token}`;
+	const sent = await sendEmail(
+		inviteEmail(email, fullName, link, {
+			brandName: branding.brandName,
+			from: formatSender(branding.senderName, branding.fromEmail),
+			invitedBy,
+			assignedRole,
+		}),
+	);
+	if (!sent.ok) return { ok: false, message: sent.message, expiresAt };
+	return { ok: true, expiresAt };
 }
 
 /** The account an unexpired invite token belongs to, or null. */
@@ -46,18 +83,24 @@ export async function inviteOwner(token: string): Promise<{ userId: string } | n
 		.select("user_id, expires_at")
 		.eq("token_hash", tokenHash(token))
 		.maybeSingle();
-	if (!data || new Date(data.expires_at) <= new Date()) return null;
+	if (!data || !dayjs(data.expires_at).isAfter(dayjs())) return null;
 	return { userId: data.user_id };
+}
+
+/** Pending invite expiry for this person, or null if they already set a password. */
+export async function getPendingInvite(userId: string): Promise<{ expiresAt: string } | null> {
+	const { data } = await createAdminClient()
+		.from("pending_invites")
+		.select("user_id, expires_at")
+		.eq("user_id", userId)
+		.maybeSingle();
+	if (!data) return null;
+	return { expiresAt: data.expires_at as string };
 }
 
 /** Whether this person still has an invite to accept (no password set yet). */
 export async function hasPendingInvite(userId: string): Promise<boolean> {
-	const { data } = await createAdminClient()
-		.from("pending_invites")
-		.select("user_id")
-		.eq("user_id", userId)
-		.maybeSingle();
-	return Boolean(data);
+	return Boolean(await getPendingInvite(userId));
 }
 
 /** Invite used: forget the token. */

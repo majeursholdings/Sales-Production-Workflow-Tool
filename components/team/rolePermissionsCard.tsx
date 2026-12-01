@@ -1,9 +1,9 @@
 import { Card, CardHeader, CardTitle } from "@/components/common/card";
 import { Table } from "@/components/tables";
-import { MATRIX_ROLE_GROUPS, ROLE_MATRIX } from "@/lib/rolePermissionMatrix";
+import { MATRIX_ROLE_GROUPS, type RoleMatrixRow } from "@/lib/rolePermissionMatrix";
 
-/** "What each role can do": a read-only grid of permissions by role. */
-export default function RolePermissionsCard() {
+/** "What each role can do": a read-only grid driven by `public.role_permissions`. */
+export default function RolePermissionsCard({ matrix }: { matrix: readonly RoleMatrixRow[] }) {
 	return (
 		<Card flush className="overflow-hidden">
 			<CardHeader>
@@ -24,7 +24,7 @@ export default function RolePermissionsCard() {
 					</tr>
 				</thead>
 				<tbody>
-					{ROLE_MATRIX.map((row) => (
+					{matrix.map((row) => (
 						<tr key={row.permission}>
 							<td className="font-bold text-fg">{row.permission}</td>
 							{row.access.map((value, i) => (

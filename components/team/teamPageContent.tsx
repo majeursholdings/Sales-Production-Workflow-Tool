@@ -8,6 +8,7 @@ import { Card } from "@/components/common/card";
 import { ConfirmDialog } from "@/components/common/modal";
 import PageTitle from "@/components/layout/pageTitle";
 import { ROLE_LABELS } from "@/lib/roles";
+import type { RoleMatrixRow } from "@/lib/rolePermissionMatrix";
 import type { TeamMember } from "@/lib/team";
 import {
 	sendTeamPasswordResetAction,
@@ -28,18 +29,28 @@ import { teamTitle } from "./teamTitle";
  */
 export default function TeamPageContent({
 	initialMembers,
+	roleMatrix,
 	currentUserId,
 	canCreateUsers,
 }: {
 	initialMembers: TeamMember[];
+	roleMatrix: RoleMatrixRow[];
 	currentUserId: string;
 	canCreateUsers: boolean;
 }) {
+	const [prevInitialMembers, setPrevInitialMembers] = useState(initialMembers);
 	const [members, setMembers] = useState(initialMembers);
+	if (initialMembers !== prevInitialMembers) {
+		setPrevInitialMembers(initialMembers);
+		setMembers(initialMembers);
+	}
+
 	const [adding, setAdding] = useState(false);
 	const [editing, setEditing] = useState<TeamMember | null>(null);
 	const [toggling, setToggling] = useState<TeamMember | null>(null);
+	const [unlocking, setUnlocking] = useState<TeamMember | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [busyId, setBusyId] = useState<string | null>(null);
 
 	const handleToggleActive = async () => {
 		if (!toggling || busy) return;
@@ -68,7 +79,10 @@ export default function TeamPageContent({
 	};
 
 	const handleSendReset = async (member: TeamMember) => {
-		const result = await sendTeamPasswordResetAction(member.email);
+		if (busyId) return;
+		setBusyId(member.id);
+		const result = await sendTeamPasswordResetAction(member.id);
+		setBusyId(null);
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
@@ -76,19 +90,21 @@ export default function TeamPageContent({
 		toast.success(`Password reset link sent to ${member.email}.`);
 	};
 
-	const [unlocking, setUnlocking] = useState<TeamMember | null>(null);
-
 	const handleUnlock = async () => {
 		if (!unlocking || busy) return;
 		setBusy(true);
 		const result = await unlockTeamMemberAction(unlocking.id);
 		setBusy(false);
-		// The lock is cleared even if the email couldn't go out
+		if (!result.ok) {
+			toast.error(result.message);
+			return;
+		}
+
 		setMembers((prev) =>
 			prev.map((m) => (m.id === unlocking.id ? { ...m, locked: false } : m)),
 		);
-		if (!result.ok) {
-			toast.error(result.message);
+		if (result.warning) {
+			toast.warning(result.warning);
 		} else {
 			toast.success(
 				`${unlocking.fullName} is unlocked. A sign-in link is on its way to ${unlocking.email}.`,
@@ -98,11 +114,26 @@ export default function TeamPageContent({
 	};
 
 	const handleResendInvite = async (member: TeamMember) => {
+		if (busyId) return;
+		setBusyId(member.id);
 		const result = await resendInviteAction(member.id);
+		setBusyId(null);
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
 		}
+		setMembers((prev) =>
+			prev.map((m) =>
+				m.id === member.id
+					? {
+							...m,
+							invitePending: true,
+							inviteExpiresAt: result.data.inviteExpiresAt,
+							inviteExpired: false,
+						}
+					: m,
+			),
+		);
 		toast.success(`New invite sent to ${member.email}. The link works for 48 hours.`);
 	};
 
@@ -153,14 +184,18 @@ export default function TeamPageContent({
 			{adding && canCreateUsers && (
 				<AddPersonCard
 					onCancel={() => setAdding(false)}
-					onAdded={(member) => {
+					onAdded={(member, warning) => {
 						setMembers((prev) => [...prev, member]);
 						setAdding(false);
-						toast.success(
-							`Invite sent to ${member.email}. ${member.fullName} joins as ${
-								member.role ? ROLE_LABELS[member.role] : "a team member"
-							}.`,
-						);
+						if (warning) {
+							toast.warning(warning);
+						} else {
+							toast.success(
+								`Invite sent to ${member.email}. ${member.fullName} joins as ${
+									member.role ? ROLE_LABELS[member.role] : "a team member"
+								}.`,
+							);
+						}
 					}}
 				/>
 			)}
@@ -170,6 +205,8 @@ export default function TeamPageContent({
 				<TeamTable
 					members={members}
 					currentUserId={currentUserId}
+					canManageAuth={canCreateUsers}
+					busyId={busyId}
 					onEdit={setEditing}
 					onToggleActive={setToggling}
 					onSendReset={handleSendReset}
@@ -178,7 +215,7 @@ export default function TeamPageContent({
 				/>
 			</Suspense>
 
-			<RolePermissionsCard />
+			<RolePermissionsCard matrix={roleMatrix} />
 
 			{editing && (
 				<TeamDrawer
@@ -196,7 +233,8 @@ export default function TeamPageContent({
 			{unlocking && (
 				<ConfirmDialog
 					title={`Unlock ${unlocking.fullName}'s account?`}
-					confirmLabel="Unlock and send link"
+					confirmLabel={busy ? "Unlocking…" : "Unlock and send link"}
+					busy={busy}
 					onCancel={() => setUnlocking(null)}
 					onConfirm={handleUnlock}
 				>
@@ -211,7 +249,14 @@ export default function TeamPageContent({
 							? `Remove ${toggling.fullName}'s access?`
 							: `Restore ${toggling.fullName}'s access?`
 					}
-					confirmLabel={toggling.isActive ? "Remove access" : "Restore access"}
+					confirmLabel={
+						busy
+							? "Saving…"
+							: toggling.isActive
+								? "Remove access"
+								: "Restore access"
+					}
+					busy={busy}
 					onCancel={() => setToggling(null)}
 					onConfirm={handleToggleActive}
 				>

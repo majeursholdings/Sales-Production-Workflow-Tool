@@ -62,11 +62,9 @@ export default function TeamDrawer({
 				type: "email",
 				label: "Work email",
 				placeholder: "name@majeursholdings.com",
-				disabled: Boolean(member),
-				defaultValue: member?.email ?? "",
-				description: member
-					? "Email addresses are managed through authentication."
-					: undefined,
+				disabled: true,
+				defaultValue: member.email,
+				description: "Email addresses are managed through authentication.",
 				validation: validators.email(),
 			},
 			{
@@ -74,13 +72,14 @@ export default function TeamDrawer({
 				type: "tel",
 				label: "Phone number (optional)",
 				placeholder: "+234 803 000 0000",
-				defaultValue: member?.phone ?? "",
+				defaultValue: member.phone,
+				validation: validators.maxLength(40, "Phone number"),
 			},
 			{
 				name: "role",
 				type: "select",
 				label: "Role",
-				defaultValue: member?.role ?? "sales",
+				defaultValue: member.role ?? "sales",
 				description: ROLE_DESCRIPTIONS[selectedRole],
 				options: APP_ROLES.map((role) => ({
 					label: ROLE_LABELS[role],
@@ -117,12 +116,8 @@ export default function TeamDrawer({
 
 	return (
 		<Drawer
-			title={member ? `Edit ${member.fullName}` : "Add person"}
-			description={
-				member
-					? "Changing a role updates what pages and actions they can access."
-					: "Create a work account and assign their role. Every change is recorded in the audit log."
-			}
+			title={`Edit ${member.fullName}`}
+			description="Changing a role updates what pages and actions they can access."
 			onClose={onClose}
 		>
 			{serverError && (

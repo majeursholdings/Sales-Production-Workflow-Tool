@@ -25,7 +25,7 @@ export default function AddPersonCard({
 	onAdded,
 	onCancel,
 }: {
-	onAdded: (member: TeamMember) => void;
+	onAdded: (member: TeamMember, warning?: string) => void;
 	onCancel: () => void;
 }) {
 	const [serverError, setServerError] = useState<string | null>(null);
@@ -66,7 +66,7 @@ export default function AddPersonCard({
 			setServerError(result.message);
 			return;
 		}
-		onAdded(result.data);
+		onAdded(result.data, result.warning);
 	};
 
 	return (

@@ -1,8 +1,10 @@
 "use client";
 
+import dayjs from "dayjs";
 import { KeyRound, LockOpen, MailPlus, Pencil, UserCheck, UserMinus } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/common/badge";
+import { Avatar } from "@/components/common/card";
 import {
 	DataTable,
 	ExportMenu,
@@ -52,6 +54,8 @@ export type TeamRow = TeamMember & {
 
 type Handlers = {
 	currentUserId: string;
+	canManageAuth: boolean;
+	busyId: string | null;
 	onEdit: (member: TeamMember) => void;
 	onToggleActive: (member: TeamMember) => void;
 	onSendReset: (member: TeamMember) => void;
@@ -65,6 +69,7 @@ const statusOf = (m: TeamMember): TeamRow["status"] =>
 const initialsOf = (name: string) =>
 	name
 		.split(/\s+/)
+		.filter(Boolean)
 		.map((word) => word[0])
 		.join("")
 		.slice(0, 2)
@@ -74,6 +79,8 @@ const initialsOf = (name: string) =>
 export function teamColumns(handlers?: Handlers): ColumnDef<TeamRow>[] {
 	const {
 		currentUserId = "",
+		canManageAuth = true,
+		busyId = null,
 		onEdit,
 		onToggleActive,
 		onSendReset,
@@ -86,12 +93,12 @@ export function teamColumns(handlers?: Handlers): ColumnDef<TeamRow>[] {
 			header: "Person",
 			cell: (m) => (
 				<span className="flex items-center gap-3">
-					<span
-						aria-hidden="true"
-						className="grid size-8 shrink-0 place-items-center rounded-full bg-accent-subtle text-small font-bold text-accent-fg"
-					>
-						{initialsOf(m.fullName)}
-					</span>
+					<Avatar
+						src={m.avatarUrl}
+						initials={initialsOf(m.fullName)}
+						alt={m.fullName}
+						className="bg-accent-subtle font-bold text-accent-fg"
+					/>
 					<span className="flex min-w-0 flex-col">
 						<span className="font-bold text-fg">
 							{m.fullName}
@@ -136,7 +143,9 @@ export function teamColumns(handlers?: Handlers): ColumnDef<TeamRow>[] {
 									? "success"
 									: status === LOCKED
 										? "danger"
-										: "neutral"
+										: m.inviteExpired && status === INVITED
+											? "warning"
+											: "neutral"
 							}
 						>
 							{status}
@@ -148,7 +157,9 @@ export function teamColumns(handlers?: Handlers): ColumnDef<TeamRow>[] {
 						)}
 						{status === INVITED && (
 							<span className="text-small text-fg-tertiary">
-								Hasn&apos;t set a password yet
+								{m.inviteExpired
+									? "Invite link expired — resend"
+									: "Hasn't set a password yet"}
 							</span>
 						)}
 					</span>
@@ -159,64 +170,85 @@ export function teamColumns(handlers?: Handlers): ColumnDef<TeamRow>[] {
 			key: "actions",
 			header: <span className="sr-only">Actions</span>,
 			className: "w-40 text-end",
-			cell: (m) => (
-				<span className="inline-flex items-center justify-end gap-1">
-					{m.locked && m.isActive && (
+			cell: (m) => {
+				const rowBusy = busyId === m.id;
+				const authDisabled = !canManageAuth || rowBusy;
+				const missingKeyTitle = "Add SUPABASE_SECRET_KEY to .env.local to use this action";
+				return (
+					<span className="inline-flex items-center justify-end gap-1">
+						{m.isActive && m.locked && (
+							<IconButton
+								aria-label={`Unlock ${m.fullName}'s account and email a sign-in link`}
+								title={
+									canManageAuth
+										? "Unlock and email a sign-in link"
+										: missingKeyTitle
+								}
+								disabled={authDisabled}
+								onClick={() => onUnlock?.(m)}
+							>
+								<LockOpen aria-hidden="true" />
+							</IconButton>
+						)}
+						{m.isActive && !m.locked && m.invitePending && (
+							<IconButton
+								aria-label={`Resend ${m.fullName}'s invite`}
+								title={
+									canManageAuth
+										? "Resend invite (new 48-hour link)"
+										: missingKeyTitle
+								}
+								disabled={authDisabled}
+								onClick={() => onResendInvite?.(m)}
+							>
+								<MailPlus aria-hidden="true" />
+							</IconButton>
+						)}
+						{m.isActive && !m.locked && !m.invitePending && (
+							<IconButton
+								aria-label={`Send password reset to ${m.fullName}`}
+								title={
+									canManageAuth ? "Send password reset email" : missingKeyTitle
+								}
+								disabled={authDisabled}
+								onClick={() => onSendReset?.(m)}
+							>
+								<KeyRound aria-hidden="true" />
+							</IconButton>
+						)}
 						<IconButton
-							aria-label={`Unlock ${m.fullName}'s account and email a sign-in link`}
-							title="Unlock and email a sign-in link"
-							onClick={() => onUnlock?.(m)}
+							aria-label={`Edit ${m.fullName}'s role`}
+							title="Edit"
+							disabled={rowBusy}
+							onClick={() => onEdit?.(m)}
 						>
-							<LockOpen aria-hidden="true" />
+							<Pencil aria-hidden="true" />
 						</IconButton>
-					)}
-					{m.invitePending ? (
-						<IconButton
-							aria-label={`Resend ${m.fullName}'s invite`}
-							title="Resend invite (new 48-hour link)"
-							onClick={() => onResendInvite?.(m)}
-						>
-							<MailPlus aria-hidden="true" />
-						</IconButton>
-					) : (
-						<IconButton
-							aria-label={`Send password reset to ${m.fullName}`}
-							title="Send password reset email"
-							onClick={() => onSendReset?.(m)}
-						>
-							<KeyRound aria-hidden="true" />
-						</IconButton>
-					)}
-					<IconButton
-						aria-label={`Edit ${m.fullName}'s role`}
-						title="Edit"
-						onClick={() => onEdit?.(m)}
-					>
-						<Pencil aria-hidden="true" />
-					</IconButton>
-					{m.id !== currentUserId ? (
-						<IconButton
-							danger={m.isActive}
-							aria-label={
-								m.isActive
-									? `Remove ${m.fullName}'s access`
-									: `Restore ${m.fullName}'s access`
-							}
-							title={m.isActive ? "Remove access" : "Restore access"}
-							onClick={() => onToggleActive?.(m)}
-						>
-							{m.isActive ? (
-								<UserMinus aria-hidden="true" />
-							) : (
-								<UserCheck aria-hidden="true" />
-							)}
-						</IconButton>
-					) : (
-						// keeps the icons lined up with the rows that have a third button
-						<span aria-hidden="true" className="inline-block size-8" />
-					)}
-				</span>
-			),
+						{m.id !== currentUserId ? (
+							<IconButton
+								danger={m.isActive}
+								aria-label={
+									m.isActive
+										? `Remove ${m.fullName}'s access`
+										: `Restore ${m.fullName}'s access`
+								}
+								title={m.isActive ? "Remove access" : "Restore access"}
+								disabled={rowBusy}
+								onClick={() => onToggleActive?.(m)}
+							>
+								{m.isActive ? (
+									<UserMinus aria-hidden="true" />
+								) : (
+									<UserCheck aria-hidden="true" />
+								)}
+							</IconButton>
+						) : (
+							// keeps the icons lined up with the rows that have a third button
+							<span aria-hidden="true" className="inline-block size-8" />
+						)}
+					</span>
+				);
+			},
 		},
 	];
 }
@@ -231,6 +263,8 @@ const exportColumns: ExportColumn<TeamRow>[] = [
 export default function TeamTable({
 	members,
 	currentUserId,
+	canManageAuth,
+	busyId,
 	onEdit,
 	onToggleActive,
 	onSendReset,
@@ -260,7 +294,7 @@ export default function TeamTable({
 	const exportPeople = async (format: ExportFormat) => {
 		await exportRows(data, exportColumns, {
 			format,
-			filename: `team-${new Date().toISOString().slice(0, 10)}`,
+			filename: `team-${dayjs().format("YYYY-MM-DD")}`,
 			title: "Team & access",
 		});
 		toast.success(`Exported ${data.length} people with their roles and status.`);
@@ -271,6 +305,8 @@ export default function TeamTable({
 			tableId="team"
 			columns={teamColumns({
 				currentUserId,
+				canManageAuth,
+				busyId,
 				onEdit,
 				onToggleActive,
 				onSendReset,

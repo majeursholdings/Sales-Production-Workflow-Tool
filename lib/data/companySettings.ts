@@ -134,6 +134,25 @@ export const getSignInPolicy = cache(
 	},
 );
 
+/**
+ * Trading name and configured email sender for system/auth emails.
+ * Safe to call during unauthenticated flows (password reset, sign-in codes) as well as admin actions.
+ */
+export const getEmailBranding = cache(
+	async (): Promise<{ brandName: string; senderName: string; fromEmail: string }> => {
+		try {
+			const row = await loadCompanySettingsRow();
+			return {
+				brandName: row.trading_name?.trim() || "Majeurs",
+				senderName: row.sender_name?.trim() || "",
+				fromEmail: row.from_email?.trim() || "",
+			};
+		} catch {
+			return { brandName: "Majeurs", senderName: "", fromEmail: "" };
+		}
+	},
+);
+
 async function loadCompanySettingsRow(): Promise<CompanySettingsRow> {
 	if (hasAdminClient()) return readCachedCompanySettingsRow();
 	const supabase = await createClient();

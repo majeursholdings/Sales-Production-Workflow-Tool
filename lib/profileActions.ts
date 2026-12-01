@@ -47,7 +47,9 @@ export async function updateProfile(input: z.input<typeof profileSchema>): Promi
 		.eq("id", user.id);
 	if (error) return { ok: false, message: error.message };
 
+	revalidatePath("/", "layout");
 	revalidatePath("/settings", "layout");
+	revalidatePath("/team");
 	return { ok: true };
 }
 

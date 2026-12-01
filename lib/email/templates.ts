@@ -48,65 +48,153 @@ function button(href: string, label: string): string {
 
 const muted = (text: string) => `<p style="font-size:13px;color:#6b6766">${text}</p>`;
 
+const APP_NAME = "Quote Automation Tool";
+
+type EmailActor = {
+	name: string;
+	role?: string;
+};
+
+type AuthEmailOptions = {
+	from?: string;
+	brandName?: string;
+};
+
+export type InviteEmailOptions = AuthEmailOptions & {
+	invitedBy?: EmailActor;
+	assignedRole?: string;
+};
+
+export type UnlockEmailOptions = AuthEmailOptions & {
+	unlockedBy?: EmailActor;
+};
+
+export type PasswordResetEmailOptions = AuthEmailOptions & {
+	requestedBy?: EmailActor;
+};
+
+function formatActorHtml(actor: EmailActor): string {
+	const name = escape(actor.name.trim());
+	const role = actor.role?.trim();
+	return role ? `<strong>${name}</strong> (${escape(role)})` : `<strong>${name}</strong>`;
+}
+
+function formatActorText(actor: EmailActor): string {
+	const name = actor.name.trim();
+	const role = actor.role?.trim();
+	return role ? `${name} (${role})` : name;
+}
+
 /** Two-step sign-in code. A code only, never a link, so it can't sign anyone in without the password. */
-export function signInCodeEmail(to: string, code: string): Email {
+export function signInCodeEmail(to: string, code: string, options?: AuthEmailOptions): Email {
+	const brand = options?.brandName?.trim() || "Majeurs";
+	const product = `${brand} ${APP_NAME}`;
 	return {
 		to,
-		subject: `${code} is your Majeurs sign-in code`,
+		from: options?.from,
+		subject: `${code} is your ${APP_NAME} sign-in code`,
 		html: layout(
 			"Your sign-in code",
-			`<p>Enter this code to finish signing in:</p>
+			`<p>Enter this code to finish signing in to the <strong>${escape(product)}</strong>:</p>
 <p style="font-size:30px;font-weight:bold;letter-spacing:8px;margin:20px 0">${escape(code)}</p>
 <p>It expires in 10 minutes and works once.</p>
-${muted("If you didn't try to sign in, someone may know your password. Change it in Settings → Security, or tell your MD or GM.")}`,
+${muted("If you didn't try to sign in, someone may know your password. Change it in Settings → Security, or notify your administrator.")}`,
+			brand,
 		),
-		text: `Your Majeurs sign-in code is ${code}. It expires in 10 minutes and works once.\n\nIf you didn't try to sign in, someone may know your password. Change it in Settings → Security, or tell your MD or GM.`,
+		text: `Your ${product} sign-in code is ${code}. It expires in 10 minutes and works once.\n\nIf you didn't try to sign in, someone may know your password. Change it in Settings → Security, or notify your administrator.`,
 	};
 }
 
-export function inviteEmail(to: string, fullName: string, link: string): Email {
+export function inviteEmail(
+	to: string,
+	fullName: string,
+	link: string,
+	options?: InviteEmailOptions,
+): Email {
 	const first = fullName.trim().split(/\s+/)[0] || "there";
+	const brand = options?.brandName?.trim() || "Majeurs";
+	const product = `${brand} ${APP_NAME}`;
+	const assignedRole = options?.assignedRole?.trim();
+	const roleHtml = assignedRole ? ` as <strong>${escape(assignedRole)}</strong>` : "";
+	const roleText = assignedRole ? ` as ${assignedRole}` : "";
+
+	const introHtml = options?.invitedBy?.name?.trim()
+		? `${formatActorHtml(options.invitedBy)} has invited you to join the <strong>${escape(product)}</strong>${roleHtml}. Use the button below to set your password and activate your account.`
+		: `You've been invited to join the <strong>${escape(product)}</strong>${roleHtml}. Use the button below to set your password and activate your account.`;
+
+	const introText = options?.invitedBy?.name?.trim()
+		? `${formatActorText(options.invitedBy)} has invited you to join the ${product}${roleText}. Set your password and activate your account here (the link works for 48 hours):`
+		: `You've been invited to join the ${product}${roleText}. Set your password and activate your account here (the link works for 48 hours):`;
+
 	return {
 		to,
-		subject: "You're invited to Majeurs",
+		from: options?.from,
+		subject: `${APP_NAME} Invite — ${brand}`,
 		html: layout(
 			`Welcome, ${escape(first)}`,
-			`<p>Your MD or GM has set up a Majeurs account for you. Use the button below to set your password.</p>
+			`<p>${introHtml}</p>
 ${button(link, "Set up my account")}
-<p>The link works for 48 hours. Sign-in codes will come to this email address; you can also add an authenticator app.</p>
-${muted("If you weren't expecting this, you can ignore this email.")}`,
+<p>This invite link works for 48 hours. Two-step sign-in codes will be sent to this email address by default, and you can also add an authenticator app after signing in.</p>
+${muted(`If you weren't expecting an invite to the ${escape(product)}, you can ignore this email.`)}`,
+			brand,
 		),
-		text: `Welcome, ${first}.\n\nYour MD or GM has set up a Majeurs account for you. Set your password here (the link works for 48 hours):\n${link}\n\nSign-in codes will come to this email address.\n\nIf you weren't expecting this, you can ignore this email.`,
+		text: `Welcome, ${first}.\n\n${introText}\n${link}\n\nTwo-step sign-in codes will be sent to this email address by default.\n\nIf you weren't expecting an invite to the ${product}, you can ignore this email.`,
 	};
 }
 
-export function unlockEmail(to: string, link: string): Email {
+export function unlockEmail(to: string, link: string, options?: UnlockEmailOptions): Email {
+	const brand = options?.brandName?.trim() || "Majeurs";
+	const product = `${brand} ${APP_NAME}`;
+	const actorHtml = options?.unlockedBy?.name?.trim()
+		? `${formatActorHtml(options.unlockedBy)} has unlocked it for you.`
+		: "An administrator has unlocked it for you.";
+	const actorText = options?.unlockedBy?.name?.trim()
+		? `${formatActorText(options.unlockedBy)} has unlocked it for you.`
+		: "An administrator has unlocked it for you.";
+
 	return {
 		to,
-		subject: "Your Majeurs account is unlocked",
+		from: options?.from,
+		subject: `${APP_NAME} Account Unlocked — ${brand}`,
 		html: layout(
 			"Your account is unlocked",
-			`<p>Your account was locked after 5 incorrect passwords and signed out everywhere. Your MD or GM has now unlocked it.</p>
-${button(link, "Sign in to Majeurs")}
+			`<p>Your <strong>${escape(product)}</strong> account was locked after 5 incorrect passwords and signed out everywhere. ${actorHtml}</p>
+${button(link, `Sign in to ${escape(APP_NAME)}`)}
 <p>The link expires in 10 minutes and works once. Once you're in, we'll ask whether the incorrect passwords were you. If they weren't, you'll set a new, stronger password.</p>
-${muted("If you didn't expect this, tell your MD or GM straight away.")}`,
+${muted("If you didn't expect this, contact your administrator straight away.")}`,
+			brand,
 		),
-		text: `Your Majeurs account was locked after 5 incorrect passwords and signed out everywhere. Your MD or GM has now unlocked it.\n\nSign in (the link expires in 10 minutes and works once):\n${link}\n\nOnce you're in, we'll ask whether the incorrect passwords were you.`,
+		text: `Your ${product} account was locked after 5 incorrect passwords and signed out everywhere. ${actorText}\n\nSign in (the link expires in 10 minutes and works once):\n${link}\n\nOnce you're in, we'll ask whether the incorrect passwords were you.`,
 	};
 }
 
-export function passwordResetEmail(to: string, link: string): Email {
+export function passwordResetEmail(
+	to: string,
+	link: string,
+	options?: PasswordResetEmailOptions,
+): Email {
+	const brand = options?.brandName?.trim() || "Majeurs";
+	const product = `${brand} ${APP_NAME}`;
+	const introHtml = options?.requestedBy?.name?.trim()
+		? `${formatActorHtml(options.requestedBy)} sent you a password reset link for your <strong>${escape(product)}</strong> account. Use the button below to choose a new password.`
+		: `Use the button below to choose a new password for your <strong>${escape(product)}</strong> account.`;
+	const introText = options?.requestedBy?.name?.trim()
+		? `${formatActorText(options.requestedBy)} sent you a password reset link for your ${product} account (the link expires in 10 minutes and works once):`
+		: `Choose a new password for your ${product} account (the link expires in 10 minutes and works once):`;
+
 	return {
 		to,
-		subject: "Reset your Majeurs password",
+		from: options?.from,
+		subject: `Reset your ${APP_NAME} password — ${brand}`,
 		html: layout(
 			"Reset your password",
-			`<p>Use the button below to choose a new password.</p>
+			`<p>${introHtml}</p>
 ${button(link, "Choose a new password")}
 <p>The link expires in 10 minutes and works once.</p>
 ${muted("If you didn't ask for this, you can ignore this email. Your password won't change.")}`,
+			brand,
 		),
-		text: `Choose a new Majeurs password (the link expires in 10 minutes and works once):\n${link}\n\nIf you didn't ask for this, you can ignore this email.`,
+		text: `${introText}\n${link}\n\nIf you didn't ask for this, you can ignore this email.`,
 	};
 }
 

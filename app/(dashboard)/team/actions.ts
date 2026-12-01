@@ -1,11 +1,12 @@
 "use server";
 
+import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { sendPasswordReset, sendUnlockLink } from "@/lib/email/authEmails";
-import { hasPendingInvite, sendInvite } from "@/lib/invites";
+import { getPendingInvite, hasPendingInvite, sendInvite } from "@/lib/invites";
 import { isAccountLocked } from "@/lib/loginLock";
-import { APP_ROLES, isOwnerAppRole, type AppRole } from "@/lib/roles";
+import { APP_ROLES, ROLE_LABELS, isAppRole, isOwnerAppRole, type AppRole } from "@/lib/roles";
 import { requireOwner } from "@/lib/session";
 import { joinName } from "@/lib/names";
 import { nameSchemaParts } from "@/lib/nameSchema";
@@ -14,21 +15,24 @@ import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 export type TeamActionResult<T = undefined> =
-	(T extends undefined ? { ok: true } : { ok: true; data: T }) | { ok: false; message: string };
+	| (T extends undefined
+			? { ok: true; warning?: string }
+			: { ok: true; data: T; warning?: string })
+	| { ok: false; message: string };
 
 const roleSchema = z.enum(APP_ROLES);
 
 const createMemberSchema = z.object({
 	...nameSchemaParts,
 	email: z.string().trim().toLowerCase().email("Enter a valid work email"),
-	phone: z.string().trim().optional().default(""),
+	phone: z.string().trim().max(40, "Phone number is too long").optional().default(""),
 	role: roleSchema,
 });
 
 const updateMemberSchema = z.object({
 	userId: z.string().uuid("Invalid user ID"),
 	...nameSchemaParts,
-	phone: z.string().trim().optional().default(""),
+	phone: z.string().trim().max(40, "Phone number is too long").optional().default(""),
 	role: roleSchema,
 });
 
@@ -45,7 +49,7 @@ async function writeAuditLog(params: {
 	newValues?: Record<string, unknown> | null;
 }) {
 	const supabase = await createClient();
-	await supabase.from("audit_logs").insert({
+	const { error } = await supabase.from("audit_logs").insert({
 		actor_id: params.actorId,
 		action: params.action,
 		entity_type: "user",
@@ -53,6 +57,9 @@ async function writeAuditLog(params: {
 		old_values: params.oldValues ?? null,
 		new_values: params.newValues ?? null,
 	});
+	if (error) {
+		console.error(`Failed to write audit log (${params.action}):`, error.message);
+	}
 }
 
 export async function createTeamMemberAction(
@@ -88,7 +95,15 @@ export async function createTeamMemberAction(
 		app_metadata: { role },
 	});
 	if (error || !data.user) {
-		return { ok: false, message: error?.message ?? "Could not create the account." };
+		const isDuplicate =
+			error?.code === "email_exists" ||
+			/already\s+(been\s+)?registered|already\s+exists/i.test(error?.message ?? "");
+		return {
+			ok: false,
+			message: isDuplicate
+				? `An account with ${email} already exists.`
+				: (error?.message ?? "Could not create the account."),
+		};
 	}
 	const userId = data.user.id;
 	const createdAt = data.user.created_at ?? new Date().toISOString();
@@ -109,6 +124,7 @@ export async function createTeamMemberAction(
 		{ onConflict: "id" },
 	);
 	if (profileError) {
+		await admin.auth.admin.deleteUser(userId);
 		return { ok: false, message: profileError.message };
 	}
 
@@ -121,39 +137,62 @@ export async function createTeamMemberAction(
 		{ onConflict: "user_id" },
 	);
 	if (roleError) {
+		await admin.auth.admin.deleteUser(userId);
 		return { ok: false, message: roleError.message };
 	}
+
+	const sent = await sendInvite(userId, email, fullName, {
+		ensurePending: true,
+		invitedBy: { name: actor.name, role: actor.role },
+		assignedRole: ROLE_LABELS[role],
+	});
 
 	await writeAuditLog({
 		actorId: actor.id,
 		action: "user.created",
 		entityId: userId,
-		newValues: { full_name: fullName, email, role },
-	});
-
-	const sent = await sendInvite(userId, email, fullName);
-	revalidatePath("/team");
-	if (!sent.ok) {
-		return { ok: false, message: `${fullName} was added, but ${sent.message}` };
-	}
-
-	return {
-		ok: true,
-		data: {
-			id: userId,
-			fullName,
+		newValues: {
 			title,
-			firstName,
+			first_name: firstName,
 			surname,
+			full_name: fullName,
 			email,
 			phone,
 			role,
-			isActive: true,
-			locked: false,
-			invitePending: true,
-			createdAt,
+			invite_sent: sent.ok,
 		},
+	});
+
+	revalidatePath("/team");
+
+	const inviteExpiresAt = sent.ok ? sent.expiresAt : (sent.expiresAt ?? null);
+	const member: TeamMember = {
+		id: userId,
+		fullName,
+		title,
+		firstName,
+		surname,
+		email,
+		phone,
+		avatarUrl: "",
+		role,
+		isActive: true,
+		locked: false,
+		invitePending: inviteExpiresAt !== null,
+		inviteExpiresAt,
+		inviteExpired: Boolean(inviteExpiresAt && dayjs(inviteExpiresAt).isBefore(dayjs())),
+		createdAt,
 	};
+
+	if (!sent.ok) {
+		return {
+			ok: true,
+			data: member,
+			warning: `${fullName} was added, but the invite email couldn't be sent (${sent.message}). Use Resend invite from the table once email is ready.`,
+		};
+	}
+
+	return { ok: true, data: member };
 }
 
 export async function updateTeamMemberAction(
@@ -176,7 +215,9 @@ export async function updateTeamMemberAction(
 	const [{ data: existingProfile }, { data: existingRole }] = await Promise.all([
 		supabase
 			.from("profiles")
-			.select("id, full_name, email, phone, is_active, created_at")
+			.select(
+				"id, title, first_name, surname, full_name, email, phone, avatar_url, is_active, created_at",
+			)
 			.eq("id", userId)
 			.single(),
 		supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
@@ -233,14 +274,22 @@ export async function updateTeamMemberAction(
 
 	if (hasAdminClient()) {
 		const admin = createAdminClient();
-		await admin.auth.admin.updateUserById(userId, {
+		const { error: authUpdateError } = await admin.auth.admin.updateUserById(userId, {
 			user_metadata: { full_name: fullName, phone },
 			app_metadata: { role },
 		});
+		if (authUpdateError) {
+			console.error("Failed to sync auth metadata on update:", authUpdateError.message);
+		}
 		// When changing another user's role, revoke existing sessions so stale JWTs
 		// are cleared immediately (RLS and session_state also enforce the live DB role).
 		if (previousRole !== role && userId !== actor.id) {
-			await admin.rpc("revoke_user_sessions", { p_user_id: userId });
+			const { error: revokeError } = await admin.rpc("revoke_user_sessions", {
+				p_user_id: userId,
+			});
+			if (revokeError) {
+				console.error("Failed to revoke user sessions on role change:", revokeError.message);
+			}
 		}
 	}
 
@@ -249,14 +298,34 @@ export async function updateTeamMemberAction(
 		action: previousRole !== role ? "user.role_changed" : "user.updated",
 		entityId: userId,
 		oldValues: {
+			title: existingProfile.title,
+			first_name: existingProfile.first_name,
+			surname: existingProfile.surname,
 			full_name: existingProfile.full_name,
 			phone: existingProfile.phone,
 			role: previousRole,
 		},
-		newValues: { full_name: fullName, phone, role },
+		newValues: {
+			title,
+			first_name: firstName,
+			surname,
+			full_name: fullName,
+			phone,
+			role,
+		},
 	});
 
 	revalidatePath("/team");
+	if (userId === actor.id) {
+		revalidatePath("/", "layout");
+	}
+
+	const [locked, pendingInvite] = hasAdminClient()
+		? await Promise.all([
+				isAccountLocked(existingProfile.email),
+				getPendingInvite(existingProfile.id),
+			])
+		: [false, null];
 
 	return {
 		ok: true,
@@ -268,10 +337,15 @@ export async function updateTeamMemberAction(
 			surname,
 			email: existingProfile.email,
 			phone,
+			avatarUrl: existingProfile.avatar_url ?? "",
 			role,
 			isActive: existingProfile.is_active,
-			locked: hasAdminClient() ? await isAccountLocked(existingProfile.email) : false,
-			invitePending: hasAdminClient() ? await hasPendingInvite(existingProfile.id) : false,
+			locked,
+			invitePending: pendingInvite !== null,
+			inviteExpiresAt: pendingInvite?.expiresAt ?? null,
+			inviteExpired: Boolean(
+				pendingInvite && dayjs(pendingInvite.expiresAt).isBefore(dayjs()),
+			),
 			createdAt: existingProfile.created_at,
 		},
 	};
@@ -329,11 +403,21 @@ export async function setTeamMemberActiveAction(
 
 	if (hasAdminClient()) {
 		const admin = createAdminClient();
-		await admin.auth.admin.updateUserById(userId, {
+		const { error: banError } = await admin.auth.admin.updateUserById(userId, {
 			ban_duration: isActive ? "none" : "876000h",
 		});
+		if (banError) {
+			console.error("Failed to sync auth ban state:", banError.message);
+		}
 		// Sign them out everywhere now (the proxy also refuses inactive accounts on every request)
-		if (!isActive) await admin.rpc("revoke_user_sessions", { p_user_id: userId });
+		if (!isActive) {
+			const { error: revokeError } = await admin.rpc("revoke_user_sessions", {
+				p_user_id: userId,
+			});
+			if (revokeError) {
+				console.error("Failed to revoke sessions on deactivation:", revokeError.message);
+			}
+		}
 	}
 
 	await writeAuditLog({
@@ -348,21 +432,62 @@ export async function setTeamMemberActiveAction(
 	return { ok: true };
 }
 
-export async function sendTeamPasswordResetAction(email: string): Promise<TeamActionResult> {
+export async function sendTeamPasswordResetAction(userId: string): Promise<TeamActionResult> {
 	const actor = await requireOwner();
-	const parsed = z.string().trim().email().safeParse(email);
+	const parsed = z.string().uuid().safeParse(userId);
 	if (!parsed.success) {
-		return { ok: false, message: "Invalid email address." };
+		return { ok: false, message: "Invalid request." };
+	}
+	if (!hasAdminClient()) {
+		return { ok: false, message: "Add SUPABASE_SECRET_KEY to send password resets." };
 	}
 
-	const sent = await sendPasswordReset(parsed.data.toLowerCase());
+	const admin = createAdminClient();
+	const { data: profile, error: profileError } = await admin
+		.from("profiles")
+		.select("id, email, is_active")
+		.eq("id", parsed.data)
+		.maybeSingle();
+
+	if (profileError) {
+		return { ok: false, message: profileError.message };
+	}
+	if (!profile?.email) {
+		return { ok: false, message: "Team member not found." };
+	}
+	if (!profile.is_active) {
+		return { ok: false, message: "Restore their access before sending a password reset." };
+	}
+
+	const email = profile.email.toLowerCase();
+	const [locked, pending] = await Promise.all([
+		isAccountLocked(email),
+		hasPendingInvite(profile.id),
+	]);
+	if (locked) {
+		return {
+			ok: false,
+			message: "This account is locked. Unlock it to send them a sign-in link instead.",
+		};
+	}
+	if (pending) {
+		return {
+			ok: false,
+			message: "They haven't set up their account yet. Resend their invite instead.",
+		};
+	}
+
+	const sent = await sendPasswordReset(email, {
+		reportErrors: true,
+		requestedBy: { name: actor.name, role: actor.role },
+	});
 	if (!sent.ok) return sent;
 
 	await writeAuditLog({
 		actorId: actor.id,
 		action: "user.password_reset_sent",
-		entityId: parsed.data,
-		newValues: { email: parsed.data },
+		entityId: profile.id,
+		newValues: { email },
 	});
 
 	return { ok: true };
@@ -374,7 +499,9 @@ export async function sendTeamPasswordResetAction(email: string): Promise<TeamAc
  * lockout was them; if not, they must set a new, stronger password. The link
  * counts as their email code; an authenticator app is still asked for.
  */
-export async function unlockTeamMemberAction(userId: string): Promise<TeamActionResult> {
+export async function unlockTeamMemberAction(
+	userId: string,
+): Promise<TeamActionResult<{ emailSent: boolean }>> {
 	const actor = await requireOwner();
 	const parsed = z.string().uuid().safeParse(userId);
 	if (!parsed.success) return { ok: false, message: "Invalid request." };
@@ -383,24 +510,33 @@ export async function unlockTeamMemberAction(userId: string): Promise<TeamAction
 	}
 
 	const admin = createAdminClient();
-	const { data: profile } = await admin
+	const { data: profile, error: profileError } = await admin
 		.from("profiles")
 		.select("email, is_active")
 		.eq("id", parsed.data)
 		.maybeSingle();
+	if (profileError) return { ok: false, message: profileError.message };
 	if (!profile?.email) return { ok: false, message: "That person no longer exists." };
 	if (!profile.is_active) {
 		return { ok: false, message: "Restore their access first, then unlock the account." };
 	}
 	const email = profile.email.toLowerCase();
 
-	await Promise.all([
+	const [{ error: clearError }, { error: reviewError }] = await Promise.all([
 		admin.from("login_attempts").delete().eq("email", email),
 		// Once in, they're asked whether the lockout was them (Security settings)
 		admin.from("lockout_reviews").upsert({ user_id: parsed.data }),
 	]);
+	if (clearError) {
+		return { ok: false, message: `Couldn't clear the account lock: ${clearError.message}` };
+	}
+	if (reviewError) {
+		console.error("Failed to record lockout review:", reviewError.message);
+	}
 
-	const sent = await sendUnlockLink(email);
+	const sent = await sendUnlockLink(email, {
+		unlockedBy: { name: actor.name, role: actor.role },
+	});
 
 	await writeAuditLog({
 		actorId: actor.id,
@@ -412,15 +548,18 @@ export async function unlockTeamMemberAction(userId: string): Promise<TeamAction
 
 	if (!sent.ok) {
 		return {
-			ok: false,
-			message: `Unlocked, but the sign-in link couldn't be sent (${sent.message}). They can sign in with their password, or send them a password reset.`,
+			ok: true,
+			data: { emailSent: false },
+			warning: `Account unlocked, but the sign-in link couldn't be sent (${sent.message}). They can sign in with their password, or send them a password reset.`,
 		};
 	}
-	return { ok: true };
+	return { ok: true, data: { emailSent: true } };
 }
 
 /** Sends a fresh invite link (48 hours) to someone who hasn't set a password yet. */
-export async function resendInviteAction(userId: string): Promise<TeamActionResult> {
+export async function resendInviteAction(
+	userId: string,
+): Promise<TeamActionResult<{ inviteExpiresAt: string }>> {
 	const actor = await requireOwner();
 	const parsed = z.string().uuid().safeParse(userId);
 	if (!parsed.success) return { ok: false, message: "Invalid request." };
@@ -428,25 +567,33 @@ export async function resendInviteAction(userId: string): Promise<TeamActionResu
 		return { ok: false, message: "Add SUPABASE_SECRET_KEY to send invites." };
 
 	const admin = createAdminClient();
-	const { data } = await admin.auth.admin.getUserById(parsed.data);
+	const [{ data }, { data: profile }, { data: roleRow }] = await Promise.all([
+		admin.auth.admin.getUserById(parsed.data),
+		admin.from("profiles").select("full_name, is_active").eq("id", parsed.data).maybeSingle(),
+		admin.from("user_roles").select("role").eq("user_id", parsed.data).maybeSingle(),
+	]);
 	const user = data.user;
-	if (!user?.email) return { ok: false, message: "That person no longer exists." };
+	if (!user?.email || !profile) return { ok: false, message: "That person no longer exists." };
+	if (!profile.is_active) {
+		return { ok: false, message: "Restore their access first, then resend the invite." };
+	}
 	if (!(await hasPendingInvite(user.id))) {
 		return { ok: false, message: "They've already set up their account." };
 	}
 
-	const { data: profile } = await admin
-		.from("profiles")
-		.select("full_name")
-		.eq("id", user.id)
-		.maybeSingle();
-	const sent = await sendInvite(user.id, user.email, profile?.full_name ?? "");
-	if (!sent.ok) return sent;
+	const assignedRole = isAppRole(roleRow?.role) ? ROLE_LABELS[roleRow.role] : undefined;
+	const sent = await sendInvite(user.id, user.email, profile.full_name ?? "", {
+		invitedBy: { name: actor.name, role: actor.role },
+		assignedRole,
+	});
+	if (!sent.ok) return { ok: false, message: sent.message };
+
 	await writeAuditLog({
 		actorId: actor.id,
 		action: "user.invite_resent",
 		entityId: user.id,
-		newValues: { email: user.email },
+		newValues: { email: user.email, expires_at: sent.expiresAt },
 	});
-	return { ok: true };
+	revalidatePath("/team");
+	return { ok: true, data: { inviteExpiresAt: sent.expiresAt } };
 }
