@@ -82,7 +82,7 @@ export default function AddItemDrawer({
 											"disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent",
 										)}
 									>
-										<TypePhoto category={c.category} />
+										<TypePhoto category={c.category} src={c.photo} />
 										<span className="flex min-w-0 flex-1 flex-col">
 											<strong>{c.name}</strong>
 											<span className="text-small text-fg-secondary">

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Download, MessageCircle, Send } from "lucide-react";
+import { MessageCircle, Printer, Send } from "lucide-react";
 import { Button, LinkButton } from "@/components/common/buttons";
 import { Card } from "@/components/common/card";
 import { SegmentedControl } from "@/components/common/segmented-control";
@@ -126,35 +126,39 @@ export default function ReviewStep({
 
 	return (
 		<PageWrapper>
-			<BuilderHeader
-				step={3}
-				createdBy={createdBy}
-				header={header}
-				saved={draft.quoteNumber !== null}
-				sent={sent}
-				actions={
-					<>
-						<LinkButton href="/quotes/new/items">Back to items</LinkButton>
-						{!sent && (
-							<Button
-								disabled={blocked !== null || saving}
-								title={blocked ?? undefined}
-								onClick={() => save(draft, false)}
-							>
-								{saving ? "Saving…" : "Save draft"}
+			<div className="print:hidden">
+				<BuilderHeader
+					step={3}
+					createdBy={createdBy}
+					header={header}
+					saved={draft.quoteNumber !== null}
+					sent={sent}
+					actions={
+						<>
+							<LinkButton href="/quotes/new/items">Back to items</LinkButton>
+							{!sent && (
+								<Button
+									disabled={blocked !== null || saving}
+									title={blocked ?? undefined}
+									onClick={() => save(draft, false)}
+								>
+									{saving ? "Saving…" : "Save draft"}
+								</Button>
+							)}
+							<Button onClick={() => window.print()}>
+								<Printer />
+								Print / Save PDF
 							</Button>
-						)}
-						<Button disabled title="PDF download isn't built yet">
-							<Download />
-							Download PDF
-						</Button>
-					</>
-				}
-			/>
+						</>
+					}
+				/>
+			</div>
 
-			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start print:block">
 				<div className="flex min-w-0 flex-col gap-2">
-					<span className="text-overline text-fg-tertiary uppercase">Client preview</span>
+					<span className="text-overline text-fg-tertiary uppercase print:hidden">
+						Client preview
+					</span>
 					<article
 						className={`flex flex-col gap-6 rounded-lg border border-[#e8e6e3] bg-[#fefdfd] p-8 max-md:p-5 ${paper}`}
 					>
@@ -342,7 +346,7 @@ export default function ReviewStep({
 					</article>
 				</div>
 
-				<aside aria-label="Send quote" className="flex min-w-0 flex-col gap-6">
+				<aside aria-label="Send quote" className="flex min-w-0 flex-col gap-6 print:hidden">
 					{!sent ? (
 						<Card className="gap-4">
 							<h2>Send quote</h2>

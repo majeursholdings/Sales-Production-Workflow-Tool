@@ -3,49 +3,57 @@
 import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { fail, userWith } from "@/lib/actionResult";
+import { fail, userWith, type ActionResult } from "@/lib/actionResult";
 import { appUrl } from "@/lib/appUrl";
 import type { Client } from "@/lib/clients";
 import { canGiveGeneralDiscount, fillMessageTemplate } from "@/lib/companySettings";
 import { formatNaira } from "@/lib/currency";
 import { getCompanyConfig } from "@/lib/data/companySettings";
 import { getBuilderCatalog, getNextQuoteNumber } from "@/lib/data/quoteBuilder";
+import { getQuoteDetail } from "@/lib/data/quotes";
 import { formatSender, sendEmail } from "@/lib/email/mailer";
 import { quoteClientEmail } from "@/lib/email/templates";
-import { notifyUser } from "@/lib/notifications";
+import { notifyRoles, notifyUser } from "@/lib/notifications";
 import { getProfileSettings } from "@/lib/profileSettings";
 import { clientLines, formatMoney, priceQuote, quoteDateLabel, ratePercent } from "@/lib/quoteBuilder";
-import { requirePermission, requireRouteAccess } from "@/lib/session";
+import { subtotal } from "@/lib/quotes";
+import { requireRouteAccess } from "@/lib/session";
 import { createClient } from "@/utils/supabase/server";
 
-export type ActionResult = { ok: true } | { ok: false; message: string };
+const MAX_MONEY = 1_000_000_000_000;
 
 const recordDepositSchema = z.object({
 	quoteNumber: z.string().min(1),
 	versionNumber: z.number().int().positive(),
-	amount: z.number().positive(),
-	reference: z.string().trim().default(""),
+	amount: z
+		.number()
+		.positive("Enter an amount greater than ₦0.")
+		.max(MAX_MONEY, "Amount is too large."),
+	reference: z.string().trim().max(120, "Reference is too long.").default(""),
+	method: z.enum(["transfer", "cash", "pos"]).default("transfer"),
 	/** YYYY-MM-DD the money arrived. */
 	paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the date the deposit arrived"),
 });
 
 const cancelQuoteSchema = z.object({
 	quoteNumber: z.string().min(1),
-	reason: z.string().trim().default(""),
+	reason: z.string().trim().max(1000, "Reason is too long.").default(""),
 });
 
 export async function recordQuoteDepositAction(
 	rawInput: z.input<typeof recordDepositSchema>,
-): Promise<ActionResult> {
-	const actor = await requirePermission("invoices.edit");
+): Promise<ActionResult<{ invoiceNumber: string }>> {
+	const actor = await userWith("invoices.edit");
+	if (!actor) return fail("You don't have permission to record deposits.");
 	const parsed = recordDepositSchema.safeParse(rawInput);
 	if (!parsed.success) {
-		return { ok: false, message: "Invalid deposit details." };
+		return fail(parsed.error.issues[0]?.message ?? "Invalid deposit details.");
 	}
 
-	const { quoteNumber, versionNumber, amount, reference, paidOn } = parsed.data;
+	const { quoteNumber, versionNumber, reference, method, paidOn } = parsed.data;
+	const amount = Math.round(parsed.data.amount * 100) / 100;
 	if (dayjs(paidOn).isAfter(dayjs(), "day")) {
-		return { ok: false, message: "The deposit date can't be in the future." };
+		return fail("The deposit date can't be in the future.");
 	}
 	const invoicePrefix = (await getCompanyConfig()).numbering.invoice;
 	const supabase = await createClient();
@@ -57,7 +65,7 @@ export async function recordQuoteDepositAction(
 		.single();
 
 	if (fetchError || !quote) {
-		return { ok: false, message: "Quote not found." };
+		return fail("Quote not found.");
 	}
 
 	// Issues the invoice, records the deposit as its first payment and marks the quote paid, in one transaction
@@ -69,6 +77,7 @@ export async function recordQuoteDepositAction(
 			p_amount: amount,
 			p_paid_on: paidOn,
 			p_reference: reference,
+			p_method: method,
 			p_actor_name: actor.name,
 			p_actor_role: actor.role,
 			p_prefix: invoicePrefix,
@@ -76,14 +85,15 @@ export async function recordQuoteDepositAction(
 	);
 
 	if (depositError) {
-		return { ok: false, message: depositError.message };
+		return fail(depositError.message);
 	}
 
+	const issuedInvoice = invoiceNumber as string;
 	const nowLabel = dayjs().format("D MMM YYYY, HH:mm");
 	const detailParts = [
 		formatNaira(amount),
 		reference ? `ref ${reference}` : null,
-		`invoice ${invoiceNumber as string}`,
+		`invoice ${issuedInvoice}`,
 		`by ${actor.name} (${actor.role})`,
 	].filter(Boolean);
 
@@ -101,37 +111,153 @@ export async function recordQuoteDepositAction(
 			entity_type: "quote",
 			entity_id: quoteNumber,
 			old_values: { status: quote.status },
-			new_values: { status: "paid", amount, reference, invoice: invoiceNumber },
+			new_values: { status: "paid", amount, method, reference, invoice: issuedInvoice },
 		}),
 		quote.created_by && quote.created_by !== actor.id
 			? notifyUser({
 					userId: quote.created_by as string,
 					eventId: "deposit_recorded",
 					title: `Deposit recorded on ${quoteNumber}`,
-					body: `${actor.name} recorded ${formatNaira(amount)} for ${quote.client_name} (invoice ${invoiceNumber as string}).`,
+					body: `${actor.name} recorded ${formatNaira(amount)} for ${quote.client_name} (invoice ${issuedInvoice}).`,
 					href: `/quotes/${quoteNumber}`,
 					entityType: "quote",
 					entityId: quoteNumber,
 				})
 			: null,
+		notifyRoles(
+			["production"],
+			{
+				eventId: "quote_ready_for_production",
+				title: `Deposit paid on ${quoteNumber} — ready for job card`,
+				body: `${quote.client_name}'s deposit (${formatNaira(amount)}) was recorded. Start the job card on Job cards.`,
+				href: "/work-orders",
+				entityType: "quote",
+				entityId: quoteNumber,
+			},
+			actor.id,
+		),
 	]);
 
 	revalidatePath("/quotes");
 	revalidatePath(`/quotes/${quoteNumber}`);
 	revalidatePath("/invoices", "layout");
+	revalidatePath("/work-orders", "layout");
 	revalidatePath("/finance");
 	revalidatePath("/clients");
 	revalidatePath("/");
-	return { ok: true };
+	return { ok: true, data: { invoiceNumber: issuedInvoice } };
+}
+
+/** Resends the current version of a quote to the client's email address on file. */
+export async function resendQuoteEmailAction(
+	quoteNumber: string,
+): Promise<ActionResult<{ to: string }>> {
+	const actor = (await userWith("quotes.send_any")) ?? (await userWith("quotes.create"));
+	if (!actor) return fail("You don't have permission to email quotes.");
+
+	const [detail, company, profile, baseUrl] = await Promise.all([
+		getQuoteDetail(quoteNumber),
+		getCompanyConfig(),
+		getProfileSettings(),
+		appUrl(),
+	]);
+	if (!detail) return fail("Quote not found.");
+	if (detail.quote.status === "cancelled") {
+		return fail("Cancelled quotes can't be sent.");
+	}
+
+	const to = detail.contact.email.trim();
+	if (!to || !z.email().safeParse(to).success) {
+		return fail("This client doesn't have a valid email address.");
+	}
+
+	const current = detail.versions[0];
+	const sub = subtotal(current.lines);
+	const vat = sub * detail.vatRate;
+	const total = sub + vat;
+	const deposit = total * detail.depositRate;
+	const m = (n: number) =>
+		formatMoney(n, detail.currency, detail.exchangeRate, company.dollar.rounding);
+	const firstName = detail.quote.client.trim().split(/\s+/)[0] || detail.quote.client;
+	const quoteLink = `${baseUrl}/quotes/${detail.quote.id}`;
+	const message = fillMessageTemplate(company.sending.quoteEmail, {
+		"client first name": firstName,
+		"quote number": detail.quote.id,
+		"valid until": detail.quote.validUntilLabel,
+		"prepared by": actor.name,
+		link: quoteLink,
+	});
+
+	const res = await sendEmail(
+		quoteClientEmail({
+			to,
+			from: formatSender(company.sending.senderName, company.sending.fromEmail),
+			replyTo: actor.email,
+			cc: [],
+			quoteNumber: detail.quote.id,
+			validUntil: detail.quote.validUntilLabel,
+			currency: detail.currency,
+			message,
+			lines: current.lines.map((l) => ({
+				name: l.name,
+				qty: l.qty,
+				amountFormatted: m(l.unit * l.qty),
+			})),
+			subtotalFormatted: m(sub),
+			vatLabel: `VAT (${ratePercent(detail.vatRate)})`,
+			vatFormatted: m(vat),
+			totalFormatted: m(total),
+			depositLabel: `Deposit due (${ratePercent(detail.depositRate)})`,
+			depositFormatted: m(deposit),
+			company: company.details,
+			bank: company.bank,
+			quoteTerms: company.terms.quoteTerms,
+			signature: profile.emailSignature,
+		}),
+	);
+	if (!res.ok) return res;
+
+	const supabase = await createClient();
+	const { data: quoteRow } = await supabase
+		.from("quotes")
+		.select("id")
+		.eq("quote_number", detail.quote.id)
+		.maybeSingle();
+
+	await Promise.all([
+		quoteRow?.id
+			? supabase.from("quote_activity").insert({
+					quote_id: quoteRow.id,
+					actor_id: actor.id,
+					when_label: dayjs().format("D MMM YYYY, HH:mm"),
+					what: `Quote v${current.n} resent to ${to}`,
+					detail: `by ${actor.name}`,
+				})
+			: Promise.resolve(),
+		supabase.from("audit_logs").insert({
+			actor_id: actor.id,
+			action: "quote.resent",
+			entity_type: "quote",
+			entity_id: detail.quote.id,
+			new_values: { to, version: current.n },
+		}),
+	]);
+
+	revalidatePath(`/quotes/${detail.quote.id}`);
+	return { ok: true, data: { to } };
 }
 
 export async function cancelQuoteAction(
 	rawInput: z.input<typeof cancelQuoteSchema>,
 ): Promise<ActionResult> {
-	const actor = await requireRouteAccess("/quotes");
+	const actor =
+		(await userWith("quotes.create")) ??
+		(await userWith("invoices.edit")) ??
+		(await userWith("users.manage"));
+	if (!actor) return fail("You don't have permission to cancel quotes.");
 	const parsed = cancelQuoteSchema.safeParse(rawInput);
 	if (!parsed.success) {
-		return { ok: false, message: "Invalid request." };
+		return fail(parsed.error.issues[0]?.message ?? "Invalid request.");
 	}
 
 	const { quoteNumber, reason } = parsed.data;
@@ -144,7 +270,13 @@ export async function cancelQuoteAction(
 		.single();
 
 	if (fetchError || !quote) {
-		return { ok: false, message: "Quote not found." };
+		return fail("Quote not found.");
+	}
+	if (quote.status === "paid") {
+		return fail("This quote already has a deposit recorded and an invoice issued.");
+	}
+	if (quote.status === "cancelled") {
+		return fail("This quote is already cancelled.");
 	}
 
 	const { data: updated, error: updateError } = await supabase
@@ -154,10 +286,10 @@ export async function cancelQuoteAction(
 		.select("id");
 
 	if (updateError) {
-		return { ok: false, message: updateError.message };
+		return fail(updateError.message);
 	}
 	if (!updated?.length) {
-		return { ok: false, message: "You don't have permission to cancel this quote." };
+		return fail("You don't have permission to cancel this quote.");
 	}
 
 	await Promise.all([
@@ -180,6 +312,8 @@ export async function cancelQuoteAction(
 
 	revalidatePath("/quotes");
 	revalidatePath(`/quotes/${quoteNumber}`);
+	revalidatePath("/clients");
+	revalidatePath("/");
 	return { ok: true };
 }
 
@@ -242,6 +376,7 @@ export async function deleteDraftQuoteAction(quoteNumber: string): Promise<Actio
 	});
 
 	revalidatePath("/quotes");
+	revalidatePath("/clients");
 	revalidatePath("/");
 	return { ok: true };
 }
@@ -558,6 +693,8 @@ export async function saveBuilderQuoteAction(
 	revalidatePath("/quotes");
 	revalidatePath(`/quotes/${quoteNumber}`);
 	revalidatePath("/quotes/new", "layout");
+	revalidatePath("/clients");
+	revalidatePath("/");
 	return {
 		ok: true,
 		data: {

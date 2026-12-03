@@ -141,7 +141,7 @@ export async function getQuoteDetail(quoteNumber: string): Promise<QuoteDetail |
 	const { data: quoteRow, error: quoteError } = await supabase
 		.from("quotes")
 		.select(
-			"id, quote_number, client_id, client_name, items_summary, status, vat_rate, deposit_rate, total_ngn, current_version, valid_until, sent_at, created_by_name",
+			"id, quote_number, client_id, client_name, items_summary, status, currency, exchange_rate, vat_rate, deposit_rate, total_ngn, current_version, valid_until, sent_at, created_by_name",
 		)
 		.eq("quote_number", quoteNumber)
 		.maybeSingle();
@@ -151,7 +151,13 @@ export async function getQuoteDetail(quoteNumber: string): Promise<QuoteDetail |
 	}
 	if (!quoteRow) return null;
 
-	const [{ data: clientRow }, { data: versionRows }, { data: activityRows }] = await Promise.all([
+	const [
+		{ data: clientRow },
+		{ data: versionRows },
+		{ data: activityRows },
+		{ data: invoiceRow },
+		{ data: jobCardRow },
+	] = await Promise.all([
 		quoteRow.client_id
 			? supabase
 					.from("clients")
@@ -171,6 +177,16 @@ export async function getQuoteDetail(quoteNumber: string): Promise<QuoteDetail |
 			.select("when_label, what, detail")
 			.eq("quote_id", quoteRow.id)
 			.order("created_at", { ascending: true }),
+		supabase
+			.from("invoices")
+			.select("number")
+			.eq("quote_id", quoteRow.id)
+			.maybeSingle(),
+		supabase
+			.from("job_cards")
+			.select("number")
+			.eq("quote_id", quoteRow.id)
+			.maybeSingle(),
 	]);
 
 	const validUntilLabel = dayjs(quoteRow.valid_until).format("D MMM YYYY");
@@ -239,6 +255,10 @@ export async function getQuoteDetail(quoteNumber: string): Promise<QuoteDetail |
 		})),
 		depositRate: Number(quoteRow.deposit_rate ?? 0.7),
 		vatRate: Number(quoteRow.vat_rate ?? VAT_RATE),
+		currency: quoteRow.currency === "USD" ? "USD" : "NGN",
+		exchangeRate: Number(quoteRow.exchange_rate ?? 1460),
 		validityLine: `${sentPrefix} · Valid until ${validUntilLabel}`,
+		invoiceNumber: (invoiceRow?.number as string | undefined) ?? null,
+		jobCardNumber: (jobCardRow?.number as string | undefined) ?? null,
 	};
 }

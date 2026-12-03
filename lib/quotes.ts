@@ -52,7 +52,13 @@ export type QuoteDetail = {
 	depositRate: number;
 	/** The VAT rate the quote was priced with. */
 	vatRate: number;
+	currency: "NGN" | "USD";
+	exchangeRate: number;
 	validityLine: string;
+	/** Invoice created when the deposit was recorded, if any. */
+	invoiceNumber: string | null;
+	/** Production job card started from this quote, if any. */
+	jobCardNumber: string | null;
 };
 
 export const VAT_RATE = 0.075;

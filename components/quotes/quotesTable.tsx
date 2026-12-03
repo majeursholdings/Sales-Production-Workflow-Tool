@@ -3,14 +3,17 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Trash2 } from "lucide-react";
+import dayjs from "dayjs";
+import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { deleteDraftQuoteAction } from "@/app/(dashboard)/quotes/actions";
+import { LinkButton } from "@/components/common/buttons";
 import { ConfirmDialog } from "@/components/common/modal";
 import {
 	DataTable,
 	ExportMenu,
 	StatusBadge,
+	TableState,
 	TableToolbar,
 	exportRows,
 	useTableRows,
@@ -27,7 +30,7 @@ const exportColumns: ExportColumn<Quote>[] = [
 	{ header: "Items", value: (r) => r.items },
 	{ header: "Total (₦)", value: (r) => r.total, kind: "money" },
 	{ header: "Status", value: (r) => QUOTE_STATUS[r.status].label },
-	{ header: "Valid until", value: (r) => r.validUntilLabel },
+	{ header: "Valid until", value: (r) => dayjs(r.validUntil).toDate(), kind: "date" },
 	{ header: "Created by", value: (r) => r.createdBy },
 ];
 
@@ -77,7 +80,15 @@ export const quoteColumns: ColumnDef<Quote>[] = [
 
 const STATUS_ORDER: QuoteStatus[] = ["draft", "sent", "expiring", "paid", "expired", "cancelled"];
 
-export default function QuotesTable({ initialQuotes }: { initialQuotes: Quote[] }) {
+export default function QuotesTable({
+	initialQuotes,
+	canCreate = false,
+	canDeleteDraft = false,
+}: {
+	initialQuotes: Quote[];
+	canCreate?: boolean;
+	canDeleteDraft?: boolean;
+}) {
 	const router = useRouter();
 	const [deleting, setDeleting] = useState<Quote | null>(null);
 	const [busy, startTransition] = useTransition();
@@ -86,7 +97,7 @@ export default function QuotesTable({ initialQuotes }: { initialQuotes: Quote[] 
 	const { rows, pagination } = useTableRows({
 		tableId: "quotes",
 		data: quotes,
-		searchFields: ["client", "id"],
+		searchFields: ["client", "id", "items", "createdBy"],
 		filters: [{ paramKey: "status", field: "status" }],
 		sortOptions: [
 			{ value: "total", field: "total", type: "number", direction: "desc" },
@@ -98,7 +109,7 @@ export default function QuotesTable({ initialQuotes }: { initialQuotes: Quote[] 
 	const exportQuotes = async (format: ExportFormat) => {
 		await exportRows(quotes, exportColumns, {
 			format,
-			filename: `quotes-${new Date().toISOString().slice(0, 10)}`,
+			filename: `quotes-${dayjs().format("YYYY-MM-DD")}`,
 			title: "Quotes",
 		});
 		toast.success(`Exported ${quotes.length} quotes.`);
@@ -112,19 +123,50 @@ export default function QuotesTable({ initialQuotes }: { initialQuotes: Quote[] 
 				rows={rows}
 				pagination={pagination}
 				emptyMessage="No quotes with this status. Choose another filter or start a new quote."
+				emptyState={
+					quotes.length === 0 ? (
+						<TableState
+							kind="empty"
+							title="No quotes yet"
+							description={
+								canCreate
+									? "Start a new quote to price furniture for a client and send it by email or WhatsApp."
+									: "Quotes created by sales and customer care appear here."
+							}
+							action={
+								canCreate && (
+									<LinkButton href="/quotes/new" variant="primary">
+										<Plus />
+										New quote
+									</LinkButton>
+								)
+							}
+						/>
+					) : (
+						<TableState
+							kind="filtered"
+							title="No matching quotes"
+							description="Try a different client, quote number, item, or status filter."
+						/>
+					)
+				}
 				viewAction={{ type: "link", href: (r) => `/quotes/${r.id}` }}
-				rowActions={[
-					{
-						label: "Delete draft",
-						icon: <Trash2 aria-hidden="true" />,
-						tone: "danger",
-						hidden: (r) => r.status !== "draft",
-						onSelect: setDeleting,
-					},
-				]}
+				rowActions={
+					canDeleteDraft
+						? [
+								{
+									label: "Delete draft",
+									icon: <Trash2 aria-hidden="true" />,
+									tone: "danger",
+									hidden: (r) => r.status !== "draft",
+									onSelect: setDeleting,
+								},
+							]
+						: undefined
+				}
 				toolbar={
 					<TableToolbar
-						search={{ placeholder: "Client or quote number" }}
+						search={{ placeholder: "Client, quote number or item" }}
 						filters={[
 							{
 								title: "Status",
@@ -153,7 +195,10 @@ export default function QuotesTable({ initialQuotes }: { initialQuotes: Quote[] 
 				<ConfirmDialog
 					title={`Delete draft ${deleting.id}?`}
 					confirmLabel={busy ? "Deleting…" : "Delete draft"}
-					onCancel={() => !busy && setDeleting(null)}
+					busy={busy}
+					onCancel={() => {
+						if (!busy) setDeleting(null);
+					}}
 					onConfirm={() => {
 						const target = deleting;
 						startTransition(async () => {

@@ -65,6 +65,7 @@ export type CatalogItem = {
 	name: string;
 	category: string;
 	description: string;
+	photo?: string;
 	markup: number;
 	markupCap: number;
 	parts: CatalogPart[];
@@ -88,6 +89,7 @@ export function toCatalog(catalog: FurnitureCatalog): CatalogItem[] {
 				name: t.name,
 				category: t.category,
 				description: template.description,
+				photo: template.photos[0],
 				markup: category?.markup ?? 0,
 				markupCap: category?.cap ?? 0,
 				parts: template.parts.flatMap((p) => {

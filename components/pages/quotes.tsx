@@ -17,25 +17,35 @@ export const quotesTitle = {
 export default function QuotesPage({
 	overview,
 	quotes,
+	canCreate,
+	canDeleteDraft,
 }: {
 	overview: OverviewItem[];
 	quotes: Quote[];
+	canCreate: boolean;
+	canDeleteDraft: boolean;
 }) {
 	return (
 		<PageWrapper>
 			<PageTitle
 				{...quotesTitle}
 				actions={
-					<LinkButton href="/quotes/new" variant="primary">
-						<Plus />
-						New quote
-					</LinkButton>
+					canCreate && (
+						<LinkButton href="/quotes/new" variant="primary">
+							<Plus />
+							New quote
+						</LinkButton>
+					)
 				}
 			/>
 			<OverviewCards aria-label="Quotes overview" items={overview} />
 			{/* the table keeps its search, filters and page in the URL, which needs Suspense on a static page */}
 			<Suspense fallback={<QuotesTableSkeleton />}>
-				<QuotesTable initialQuotes={quotes} />
+				<QuotesTable
+					initialQuotes={quotes}
+					canCreate={canCreate}
+					canDeleteDraft={canDeleteDraft}
+				/>
 			</Suspense>
 		</PageWrapper>
 	);
