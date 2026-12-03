@@ -4,7 +4,9 @@ import type { OverviewItem } from "@/components/common/overViewCard";
 export type EntryKind = "in" | "out";
 
 export type FinanceCategory =
-	"dep" | "bal" | "mat" | "wag" | "rent" | "pow" | "del" | "out" | "oth";
+	"dep" | "bal" | "mat" | "mnt" | "wag" | "rent" | "pow" | "del" | "out" | "oth";
+
+export type EntryLinkKind = "invoice" | "purchase_order" | "machine";
 
 /** One line of money in (a client payment) or out (a supplier, wage or running cost). Amounts are naira, VAT included. */
 export type FinanceEntry = {
@@ -17,14 +19,23 @@ export type FinanceEntry = {
 	description: string;
 	reference: string;
 	recordedBy: string;
-	/** Where the source document lives, e.g. the invoice or purchase order. */
+	/** Where the source document lives, e.g. the invoice, purchase order, or machine. */
 	href?: string;
+	linkKind?: EntryLinkKind;
+	/** Set on manual `expenses` rows so finance roles can edit or delete them. */
+	expenseId?: string;
+	paidTo?: string;
+	method?: (typeof PAYMENT_METHODS)[number]["value"];
+	note?: string;
+	/** Actual invoice VAT rate (fraction, e.g. 0.075) for income entries. */
+	vatRate?: number;
 };
 
 export const CATEGORY_LABELS: Record<FinanceCategory, string> = {
 	dep: "Deposits",
 	bal: "Balance payments",
 	mat: "Materials & parts",
+	mnt: "Machine maintenance",
 	wag: "Wages & labour",
 	rent: "Workshop rent & overheads",
 	pow: "Power & diesel",
@@ -36,6 +47,7 @@ export const CATEGORY_LABELS: Record<FinanceCategory, string> = {
 export const INCOME_CATEGORIES: FinanceCategory[] = ["dep", "bal"];
 export const EXPENSE_CATEGORIES: FinanceCategory[] = [
 	"mat",
+	"mnt",
 	"wag",
 	"rent",
 	"pow",
@@ -43,9 +55,9 @@ export const EXPENSE_CATEGORIES: FinanceCategory[] = [
 	"out",
 	"oth",
 ];
-/** Categories a person can record by hand. Materials come from purchase orders, so they're not offered. */
+/** Categories a person can record by hand. Materials come from POs and maintenance from Machines. */
 export const RECORDABLE_CATEGORIES: FinanceCategory[] = EXPENSE_CATEGORIES.filter(
-	(c) => c !== "mat",
+	(c) => c !== "mat" && c !== "mnt",
 );
 
 export const PAYMENT_METHODS = [
@@ -124,7 +136,13 @@ export const naira = (n: number) =>
 	`${n < 0 ? "−" : ""}₦${Math.round(Math.abs(n)).toLocaleString("en-NG")}`;
 
 export const nairaCompact = (n: number) =>
-	n === 0 ? "₦0" : n >= 1e6 ? `₦${+(n / 1e6).toFixed(1)}M` : `₦${+(n / 1e3).toFixed(0)}K`;
+	n === 0
+		? "₦0"
+		: n >= 1e6
+			? `₦${+(n / 1e6).toFixed(1)}M`
+			: n >= 1e3
+				? `₦${+(n / 1e3).toFixed(0)}K`
+				: naira(n);
 
 function trendFor(
 	current: number,
@@ -289,14 +307,15 @@ export function breakdown(entries: FinanceEntry[], kind: EntryKind): CategoryRow
 		.sort((a, b) => b.amount - a.amount);
 }
 
-const vatIn = (amount: number) => amount - amount / (1 + VAT_RATE);
+const vatIn = (amount: number, rate: number) =>
+	rate > 0 ? amount - amount / (1 + rate) : 0;
 
-export function vatSummary(entries: FinanceEntry[]) {
+export function vatSummary(entries: FinanceEntry[], defaultVatRate = VAT_RATE) {
 	const collected = entries
 		.filter((e) => e.kind === "in")
-		.reduce((s, e) => s + vatIn(e.amount), 0);
+		.reduce((s, e) => s + vatIn(e.amount, e.vatRate ?? defaultVatRate), 0);
 	const paid = entries
 		.filter((e) => e.kind === "out" && e.category === "mat")
-		.reduce((s, e) => s + vatIn(e.amount), 0);
+		.reduce((s, e) => s + vatIn(e.amount, defaultVatRate), 0);
 	return { collected, paid, toRemit: collected - paid };
 }

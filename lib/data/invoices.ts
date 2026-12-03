@@ -8,7 +8,7 @@ import {
 import { createClient } from "@/utils/supabase/server";
 
 const INVOICE_COLUMNS =
-	"number, issued_at, bill_to_name, quote_number, quote_version, total, deposit_rate, created_by_name, created_by_role, invoice_payments(id, kind, amount, paid_on, reference, recorded_by_name, created_at)";
+	"number, issued_at, bill_to_name, quote_number, quote_version, total, vat_rate, deposit_rate, created_by_name, created_by_role, invoice_payments(id, kind, amount, paid_on, reference, recorded_by_name, created_at)";
 
 type PaymentRow = {
 	id: string;
@@ -27,6 +27,7 @@ type InvoiceRowDb = {
 	quote_number: string;
 	quote_version: number;
 	total: number | string;
+	vat_rate: number | string;
 	deposit_rate: number | string;
 	created_by_name: string;
 	created_by_role: string;
@@ -52,6 +53,7 @@ const toInvoice = (row: InvoiceRowDb): Invoice => {
 		quoteNumber: row.quote_number,
 		quoteVersion: Number(row.quote_version),
 		total: Number(row.total),
+		vatRate: Number(row.vat_rate),
 		payments: [...(row.invoice_payments ?? [])]
 			.sort(
 				(a, b) =>

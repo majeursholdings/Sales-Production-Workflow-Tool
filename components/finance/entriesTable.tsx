@@ -1,12 +1,13 @@
 "use client";
 
 import dayjs from "dayjs";
-import { Eye } from "lucide-react";
+import { Eye, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/common/badge";
 import {
 	DataTable,
 	ExportMenu,
+	IconButton,
 	IconLink,
 	TableState,
 	TableToolbar,
@@ -16,13 +17,33 @@ import {
 	type ExportColumn,
 	type ExportFormat,
 } from "@/components/tables";
-import { CATEGORY_LABELS, EXPENSE_CATEGORIES, INCOME_CATEGORIES, naira } from "@/lib/finance";
-import type { FinanceEntry } from "@/lib/finance";
+import {
+	CATEGORY_LABELS,
+	EXPENSE_CATEGORIES,
+	INCOME_CATEGORIES,
+	PAYMENT_METHODS,
+	naira,
+	type EntryLinkKind,
+	type FinanceEntry,
+} from "@/lib/finance";
 
 export type EntryRow = FinanceEntry & { categoryLabel: string };
 
+const METHOD_LABEL: Record<string, string> = Object.fromEntries(
+	PAYMENT_METHODS.map((m) => [m.value, m.label]),
+);
+
+const LINK_LABEL: Record<EntryLinkKind, string> = {
+	invoice: "Open invoice",
+	purchase_order: "Open purchase order",
+	machine: "Open machine",
+};
+
 /** Columns for the entries table. Needs nothing from the page, so the loading skeleton uses it as is. */
-export function entryColumns(): ColumnDef<EntryRow>[] {
+export function entryColumns(handlers?: {
+	onEdit?: (entry: EntryRow) => void;
+	onDelete?: (entry: EntryRow) => void;
+}): ColumnDef<EntryRow>[] {
 	return [
 		{
 			key: "date",
@@ -33,14 +54,22 @@ export function entryColumns(): ColumnDef<EntryRow>[] {
 		{
 			key: "entry",
 			header: "Entry",
-			cell: (e) => (
-				<span className="flex min-w-0 flex-col">
-					<span className="font-bold text-fg">{e.description}</span>
-					<span className="text-small text-fg-tertiary">
-						{e.reference} · {e.recordedBy}
+			cell: (e) => {
+				const meta = [
+					e.reference,
+					e.method ? METHOD_LABEL[e.method] : null,
+					e.recordedBy,
+				]
+					.filter(Boolean)
+					.join(" · ");
+				return (
+					<span className="flex min-w-0 flex-col">
+						<span className="font-bold text-fg">{e.description}</span>
+						<span className="text-small text-fg-tertiary">{meta}</span>
+						{e.note && <span className="text-small text-fg-secondary">{e.note}</span>}
 					</span>
-				</span>
-			),
+				);
+			},
 		},
 		{
 			key: "category",
@@ -63,27 +92,63 @@ export function entryColumns(): ColumnDef<EntryRow>[] {
 		{
 			key: "actions",
 			header: <span className="sr-only">Actions</span>,
-			className: "w-14 text-end",
-			cell: (e) =>
-				e.href ? (
-					<IconLink
-						href={e.href}
-						aria-label={`Open the ${e.kind === "in" ? "invoice" : "purchase order"} for ${e.description}`}
-						title={e.kind === "in" ? "Open invoice" : "Open purchase order"}
-					>
-						<Eye aria-hidden="true" />
-					</IconLink>
-				) : null,
+			className: "w-20 text-end",
+			cell: (e) => {
+				if (e.href) {
+					const label = e.linkKind
+						? LINK_LABEL[e.linkKind]
+						: e.kind === "in"
+							? "Open invoice"
+							: "Open purchase order";
+					return (
+						<IconLink
+							href={e.href}
+							aria-label={`${label} for ${e.description}`}
+							title={label}
+						>
+							<Eye aria-hidden="true" />
+						</IconLink>
+					);
+				}
+				if (e.expenseId && (handlers?.onEdit || handlers?.onDelete)) {
+					return (
+						<span className="inline-flex items-center justify-end gap-1">
+							{handlers.onEdit && (
+								<IconButton
+									aria-label={`Edit ${e.description}`}
+									title="Edit expense"
+									onClick={() => handlers.onEdit?.(e)}
+								>
+									<Pencil aria-hidden="true" />
+								</IconButton>
+							)}
+							{handlers.onDelete && (
+								<IconButton
+									danger
+									aria-label={`Delete ${e.description}`}
+									title="Delete expense"
+									onClick={() => handlers.onDelete?.(e)}
+								>
+									<Trash2 aria-hidden="true" />
+								</IconButton>
+							)}
+						</span>
+					);
+				}
+				return null;
+			},
 		},
 	];
 }
 
 const exportColumns: ExportColumn<EntryRow>[] = [
-	{ header: "Date", value: (e) => new Date(e.date), kind: "date" },
+	{ header: "Date", value: (e) => dayjs(e.date).toDate(), kind: "date" },
 	{ header: "Type", value: (e) => (e.kind === "in" ? "Money in" : "Money out") },
 	{ header: "Entry", value: (e) => e.description },
 	{ header: "Category", value: (e) => e.categoryLabel },
 	{ header: "Reference", value: (e) => e.reference },
+	{ header: "Note", value: (e) => e.note ?? "" },
+	{ header: "Recorded by", value: (e) => e.recordedBy },
 	{
 		header: "Amount (₦, VAT incl.)",
 		value: (e) => (e.kind === "in" ? e.amount : -e.amount),
@@ -123,18 +188,22 @@ export default function EntriesTable({
 	entries,
 	rangeText,
 	exportName,
+	onEdit,
+	onDelete,
 }: {
 	/** Entries in the chosen period, newest first. */
 	entries: FinanceEntry[];
 	rangeText: string;
 	exportName: string;
+	onEdit: (entry: EntryRow) => void;
+	onDelete: (entry: EntryRow) => void;
 }) {
 	const data = toEntryRows(entries);
 
 	const { rows, pagination } = useTableRows({
 		tableId: "entries",
 		data,
-		searchFields: ["description", "reference", "categoryLabel"],
+		searchFields: ["description", "reference", "categoryLabel", "recordedBy", "note"],
 		filters: [
 			{ paramKey: "type", field: "kind" },
 			{ paramKey: "category", field: "category" },
@@ -151,7 +220,7 @@ export default function EntriesTable({
 	return (
 		<DataTable
 			tableId="entries"
-			columns={entryColumns()}
+			columns={entryColumns({ onEdit, onDelete })}
 			rows={rows}
 			pagination={pagination}
 			emptyMessage={`No entries match these filters in ${rangeText}.`}
@@ -160,15 +229,21 @@ export default function EntriesTable({
 					<TableState
 						kind="empty"
 						title={`No money in or out in ${rangeText}`}
-						description="Payments recorded on invoices, expenses recorded here and deliveries received on purchase orders show up here."
+						description="Payments recorded on invoices, expenses recorded here, paid machine maintenance and deliveries received on purchase orders show up here."
 					/>
-				) : undefined
+				) : (
+					<TableState
+						kind="filtered"
+						title="No matching entries"
+						description={`No entries match these filters in ${rangeText}. Try clearing search or category filters.`}
+					/>
+				)
 			}
 			toolbar={
 				<>
 					<EntriesHead count={data.length} />
 					<TableToolbar
-						search={{ placeholder: "Client, supplier or reference" }}
+						search={{ placeholder: "Client, supplier, machine or reference" }}
 						filters={[
 							{
 								title: "Type",

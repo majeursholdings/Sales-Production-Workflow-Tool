@@ -40,6 +40,8 @@ export type Invoice = {
 	quoteVersion: number;
 	/** Total including VAT, in naira. */
 	total: number;
+	/** VAT rate on the invoice, as a fraction (e.g. 0.075 for 7.5%). */
+	vatRate?: number;
 	/** Oldest first. */
 	payments: InvoicePayment[];
 	createdBy: string;

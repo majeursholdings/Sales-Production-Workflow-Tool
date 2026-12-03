@@ -27,8 +27,8 @@ export default function PeriodBar({
 	custom: DateRange;
 	previous: DateRange;
 	today: string;
-	/** Earliest date with entries, YYYY-MM-DD. */
-	earliest: string;
+	/** Earliest date with entries, YYYY-MM-DD (undefined when there are no entries yet). */
+	earliest?: string;
 	onApplyCustom: (range: DateRange) => void;
 }) {
 	const [from, setFrom] = useState(custom.start);

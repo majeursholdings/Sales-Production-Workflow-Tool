@@ -4,10 +4,15 @@ import { Suspense, useState } from "react";
 import dayjs from "dayjs";
 import { Download, Plus } from "lucide-react";
 import { toast } from "sonner";
+import {
+	deleteExpenseAction,
+	recordExpenseAction,
+	updateExpenseAction,
+} from "@/app/(dashboard)/finance/actions";
 import { Button } from "@/components/common/buttons";
+import { ConfirmDialog } from "@/components/common/modal";
 import OverviewCards from "@/components/common/overViewCard";
 import PageTitle from "@/components/layout/pageTitle";
-import { recordExpenseAction } from "@/app/(dashboard)/finance/actions";
 import type { FinanceData } from "@/lib/data/finance";
 import {
 	bucketize,
@@ -23,12 +28,15 @@ import {
 	type DateRange,
 	type Period,
 } from "@/lib/finance";
-import EntriesTable, { exportEntries, toEntryRows } from "./entriesTable";
+import EntriesTable, { exportEntries, toEntryRows, type EntryRow } from "./entriesTable";
 import EntriesTableSkeleton from "./entriesTableSkeleton";
 import { financeTitle } from "./financeTitle";
 import MoneyChart from "./moneyChart";
 import PeriodBar from "./periodBar";
-import RecordExpenseDrawer, { type ExpenseValues } from "./recordExpenseDrawer";
+import RecordExpenseDrawer, {
+	parseExpenseAmount,
+	type ExpenseValues,
+} from "./recordExpenseDrawer";
 import { BreakdownCard, OwedCard, VatCard } from "./sideCards";
 
 /**
@@ -36,15 +44,19 @@ import { BreakdownCard, OwedCard, VatCard } from "./sideCards";
  * the figures, chart, entries and the side cards. They all follow the chosen period, so they live together here.
  */
 export default function FinancePageContent({ data }: { data: FinanceData }) {
-	const { today, owed, entries: all } = data;
+	const { today, vatRate, owed, entries: all } = data;
 	const [period, setPeriod] = useState<Period>("month");
 	const [custom, setCustom] = useState<DateRange>(() => ({
 		start: dayjs(today).subtract(29, "day").format("YYYY-MM-DD"),
 		end: today,
 	}));
-	const [recording, setRecording] = useState(false);
+	const [drawer, setDrawer] = useState<{ kind: "new" } | { kind: "edit"; entry: EntryRow } | null>(
+		null,
+	);
+	const [deleting, setDeleting] = useState<EntryRow | null>(null);
+	const [deleteBusy, setDeleteBusy] = useState(false);
 
-	const earliest = all.reduce((min, e) => (e.date < min ? e.date : min), today);
+	const earliest = all.length > 0 ? all.reduce((min, e) => (e.date < min ? e.date : min), today) : undefined;
 
 	const range = resolveRange(period, custom, today);
 	const previous = previousRange(range);
@@ -55,23 +67,52 @@ export default function FinancePageContent({ data }: { data: FinanceData }) {
 	const rangeText = describeRange(range);
 
 	const saveExpense = async (values: ExpenseValues) => {
-		const amount = Number(values.amount);
-		const result = await recordExpenseAction({
-			// the date input hands back an ISO timestamp once changed
-			date: dayjs(values.date).format("YYYY-MM-DD"),
+		const amount = parseExpenseAmount(values.amount);
+		const date = dayjs(values.date).format("YYYY-MM-DD");
+		const payload = {
+			date,
 			category: values.category,
 			amount,
 			paidTo: values.paidTo,
 			method: values.method,
 			reference: values.reference,
 			note: values.note,
-		});
+		};
+
+		const isEdit = drawer?.kind === "edit" && drawer.entry.expenseId;
+		const result = isEdit
+			? await updateExpenseAction(drawer.entry.expenseId!, payload)
+			: await recordExpenseAction(payload);
+
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
 		}
-		setRecording(false);
-		toast.success(`Expense of ${naira(amount)} recorded for ${values.paidTo.trim()}.`);
+		setDrawer(null);
+		const outside = date < range.start || date > range.end;
+		toast.success(
+			isEdit
+				? `Updated expense of ${naira(amount)} for ${values.paidTo.trim()}.`
+				: `Expense of ${naira(amount)} recorded for ${values.paidTo.trim()}.${
+						outside ? " Change the period to view it." : ""
+					}`,
+		);
+	};
+
+	const confirmDelete = async () => {
+		if (!deleting?.expenseId || deleteBusy) return;
+		setDeleteBusy(true);
+		try {
+			const result = await deleteExpenseAction(deleting.expenseId);
+			if (!result.ok) {
+				toast.error(result.message);
+				return;
+			}
+			toast.success(`Deleted ${deleting.description}.`);
+			setDeleting(null);
+		} finally {
+			setDeleteBusy(false);
+		}
 	};
 
 	const downloadReport = () =>
@@ -92,7 +133,7 @@ export default function FinancePageContent({ data }: { data: FinanceData }) {
 							<Download />
 							Download report
 						</Button>
-						<Button variant="primary" onClick={() => setRecording(true)}>
+						<Button variant="primary" onClick={() => setDrawer({ kind: "new" })}>
 							<Plus />
 							Record expense
 						</Button>
@@ -127,6 +168,8 @@ export default function FinancePageContent({ data }: { data: FinanceData }) {
 							entries={current}
 							rangeText={rangeText}
 							exportName={`entries-${range.start}-to-${range.end}`}
+							onEdit={(entry) => setDrawer({ kind: "edit", entry })}
+							onDelete={setDeleting}
 						/>
 					</Suspense>
 				</div>
@@ -148,16 +191,46 @@ export default function FinancePageContent({ data }: { data: FinanceData }) {
 						rangeText={rangeText}
 					/>
 					<OwedCard owed={owed} />
-					<VatCard vat={vatSummary(current)} />
+					<VatCard vat={vatSummary(current, vatRate)} vatRate={vatRate} />
 				</aside>
 			</div>
 
-			{recording && (
+			{drawer && (
 				<RecordExpenseDrawer
+					key={drawer.kind === "edit" ? drawer.entry.id : "new"}
 					today={today}
+					initial={
+						drawer.kind === "edit"
+							? {
+									date: drawer.entry.date,
+									category: drawer.entry.category,
+									amount: String(drawer.entry.amount),
+									paidTo: drawer.entry.paidTo ?? "",
+									method: drawer.entry.method ?? "transfer",
+									reference: drawer.entry.reference,
+									note: drawer.entry.note ?? "",
+								}
+							: undefined
+					}
 					onSave={saveExpense}
-					onClose={() => setRecording(false)}
+					onClose={() => setDrawer(null)}
 				/>
+			)}
+
+			{deleting && (
+				<ConfirmDialog
+					title={`Delete ${deleting.description}?`}
+					confirmLabel={deleteBusy ? "Deleting…" : "Delete expense"}
+					busy={deleteBusy}
+					onCancel={() => {
+						if (!deleteBusy) setDeleting(null);
+					}}
+					onConfirm={confirmDelete}
+				>
+					This removes the {naira(deleting.amount)} expense recorded on{" "}
+					{dayjs(deleting.date).format("D MMM YYYY")} from Revenue &amp; expenses. The
+					deletion is logged in the audit trail.
+				</ConfirmDialog>
 			)}
 		</>
 	);

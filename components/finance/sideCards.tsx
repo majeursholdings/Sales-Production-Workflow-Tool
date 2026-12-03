@@ -97,7 +97,15 @@ export function OwedCard({ owed }: { owed: OwedToday }) {
 	);
 }
 
-export function VatCard({ vat }: { vat: { collected: number; paid: number; toRemit: number } }) {
+export function VatCard({
+	vat,
+	vatRate = VAT_RATE,
+}: {
+	vat: { collected: number; paid: number; toRemit: number };
+	/** Company VAT rate as a fraction (e.g. 0.075 for 7.5%). */
+	vatRate?: number;
+}) {
+	const pct = +(vatRate * 100).toFixed(2);
 	return (
 		<Card aria-labelledby="vat-title">
 			<h2 id="vat-title">VAT in this period</h2>
@@ -115,8 +123,8 @@ export function VatCard({ vat }: { vat: { collected: number; paid: number; toRem
 				<b className="font-display text-h2 tabular">{naira(vat.toRemit)}</b>
 			</div>
 			<p className="text-small text-fg-tertiary">
-				Worked out at {VAT_RATE * 100}% from VAT-inclusive amounts. Check against your VAT
-				return before filing.
+				Worked out at {pct}% from VAT-inclusive amounts. Check against your VAT return
+				before filing.
 			</p>
 		</Card>
 	);

@@ -74,6 +74,7 @@ function revalidateMachines(id?: string) {
 	revalidatePath("/machines");
 	if (id) revalidatePath(`/machines/${id}`);
 	revalidatePath("/work-orders", "layout");
+	revalidatePath("/finance");
 	revalidatePath("/");
 }
 
