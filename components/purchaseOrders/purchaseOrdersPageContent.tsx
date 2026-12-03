@@ -53,6 +53,7 @@ export default function PurchaseOrdersPageContent({
 	canApprove,
 	approvalLimit,
 	addresses,
+	initialPo,
 }: {
 	orders: PurchaseOrder[];
 	inventory: Inventory;
@@ -63,8 +64,11 @@ export default function PurchaseOrdersPageContent({
 	canApprove: boolean;
 	approvalLimit: number;
 	addresses: CompanyAddress[];
+	initialPo?: string;
 }) {
-	const [open, setOpen] = useState<string | null>(null);
+	const [open, setOpen] = useState<string | null>(() =>
+		initialPo && orders.some((po) => po.number === initialPo) ? initialPo : null,
+	);
 	const [deleting, setDeleting] = useState<PurchaseOrder | null>(null);
 	const [creatingDrafts, setCreatingDrafts] = useState(false);
 	const [busy, setBusy] = useState(false);

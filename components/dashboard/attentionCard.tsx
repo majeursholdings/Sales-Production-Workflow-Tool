@@ -2,23 +2,33 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { logQuoteFollowUpAction } from "@/app/(dashboard)/quotes/actions";
 import { Badge } from "@/components/common/badge";
-import FollowUpMenu from "@/components/common/followUpMenu";
 import { LinkButton } from "@/components/common/buttons";
 import { Card } from "@/components/common/card";
+import FollowUpMenu from "@/components/common/followUpMenu";
 import type { AttentionItem } from "@/lib/dashboard";
 
 /** "Needs your attention": what's waiting on this person, each with the button that deals with it. */
 export default function AttentionCard({ items }: { items: AttentionItem[] }) {
 	const router = useRouter();
-	// Marks the row as followed up for this visit; the message itself goes out through the menu.
+	// Marks the row as followed up immediately while persisting the log to quote_activity.
 	const [followed, setFollowed] = useState<string[]>([]);
+
+	const handleFollowed = (itemId: string, quoteNumber: string) => {
+		setFollowed((ids) => (ids.includes(itemId) ? ids : [...ids, itemId]));
+		void logQuoteFollowUpAction(quoteNumber).then((res) => {
+			if (res.ok) router.refresh();
+		});
+	};
 
 	return (
 		<Card>
 			<div className="flex items-center gap-3">
 				<h2 className="flex-1">Needs your attention</h2>
-				<span className="text-small text-fg-tertiary">{items.length} items</span>
+				<span className="text-small text-fg-tertiary">
+					{items.length} {items.length === 1 ? "item" : "items"}
+				</span>
 			</div>
 			{items.length === 0 && (
 				<p className="text-body text-fg-secondary">
@@ -42,12 +52,20 @@ export default function AttentionCard({ items }: { items: AttentionItem[] }) {
 							</span>
 							{item.followUp ? (
 								<FollowUpMenu
-									{...item.followUp}
+									client={item.followUp.client}
+									email={item.followUp.email}
+									whatsapp={item.followUp.whatsapp}
+									phone={item.followUp.phone}
+									phoneLabel={item.followUp.phoneLabel}
+									subject={item.followUp.subject}
+									message={item.followUp.message}
 									open={{
 										label: "Open quote",
 										onSelect: () => router.push(item.href),
 									}}
-									onFollowed={() => setFollowed((ids) => [...ids, item.id])}
+									onFollowed={() =>
+										handleFollowed(item.id, item.followUp!.quoteNumber)
+									}
 								/>
 							) : (
 								<LinkButton href={item.href} size="sm">

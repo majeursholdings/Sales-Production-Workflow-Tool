@@ -10,9 +10,14 @@ export const metadata: Metadata = {
 	title: "Purchase orders",
 };
 
-export default async function PurchaseOrdersPage() {
+export default async function PurchaseOrdersPage({
+	searchParams,
+}: {
+	searchParams: Promise<{ po?: string }>;
+}) {
 	const user = await requireRouteAccess("/purchase-orders");
-	const [orders, inventory, catalog, settings] = await Promise.all([
+	const [{ po }, orders, inventory, catalog, settings] = await Promise.all([
+		searchParams,
 		getPurchaseOrders(),
 		getInventory(),
 		getSupplierCatalog(),
@@ -30,6 +35,7 @@ export default async function PurchaseOrdersPage() {
 			canEdit={hasPermission(user.roleKey, "purchase_orders.edit")}
 			canApprove={user.roleKey === "md" || user.roleKey === "gm"}
 			addresses={settings.addresses}
+			initialPo={po}
 		/>
 	);
 }

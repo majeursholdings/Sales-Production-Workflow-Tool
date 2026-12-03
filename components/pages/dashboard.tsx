@@ -23,7 +23,12 @@ export default function DashboardPage({ greeting, data }: DashboardPageProps) {
 			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
 				<div className="flex min-w-0 flex-col gap-6">
 					<AttentionCard items={data.attention} />
-					{data.production && <ProductionCard rows={data.production} />}
+					{data.production && (
+						<ProductionCard
+							rows={data.production}
+							canOpenWorkOrders={data.canOpenWorkOrders}
+						/>
+					)}
 				</div>
 				<aside aria-label="Summary" className="flex min-w-0 flex-col gap-6">
 					{data.deliveries && <DeliveriesCard items={data.deliveries} />}

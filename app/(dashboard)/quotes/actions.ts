@@ -344,6 +344,7 @@ export async function logQuoteFollowUpAction(quoteNumber: string): Promise<Actio
 	}
 
 	revalidatePath(`/quotes/${quoteNumber}`);
+	revalidatePath("/");
 	return { ok: true };
 }
 

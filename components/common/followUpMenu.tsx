@@ -67,26 +67,30 @@ export default function FollowUpMenu({
 					Email
 				</MenuItem>
 			)}
-			<MenuItem
-				onSelect={go(() =>
-					window.open(
-						`https://wa.me/${whatsapp}?text=${encodeURIComponent(message)}`,
-						"_blank",
-						"noopener",
-					),
-				)}
-			>
-				<MessageCircle aria-hidden="true" />
-				WhatsApp
-				<span className="ms-auto text-small text-fg-tertiary">Preferred</span>
-			</MenuItem>
-			<MenuItem onSelect={go(() => window.location.assign(`tel:${phone}`))}>
-				<Phone aria-hidden="true" />
-				Call
-				{phoneLabel && (
-					<span className="ms-auto text-small text-fg-tertiary">{phoneLabel}</span>
-				)}
-			</MenuItem>
+			{whatsapp && (
+				<MenuItem
+					onSelect={go(() =>
+						window.open(
+							`https://wa.me/${whatsapp}?text=${encodeURIComponent(message)}`,
+							"_blank",
+							"noopener",
+						),
+					)}
+				>
+					<MessageCircle aria-hidden="true" />
+					WhatsApp
+					<span className="ms-auto text-small text-fg-tertiary">Preferred</span>
+				</MenuItem>
+			)}
+			{phone && (
+				<MenuItem onSelect={go(() => window.location.assign(`tel:${phone}`))}>
+					<Phone aria-hidden="true" />
+					Call
+					{phoneLabel && (
+						<span className="ms-auto text-small text-fg-tertiary">{phoneLabel}</span>
+					)}
+				</MenuItem>
+			)}
 			{open && (
 				<>
 					<div role="separator" className="my-1 h-px bg-line" />

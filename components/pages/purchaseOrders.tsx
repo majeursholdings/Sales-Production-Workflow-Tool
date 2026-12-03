@@ -15,6 +15,7 @@ export default function PurchaseOrdersPage({
 	canApprove,
 	approvalLimit,
 	addresses,
+	initialPo,
 }: {
 	orders: PurchaseOrder[];
 	inventory: Inventory;
@@ -25,6 +26,7 @@ export default function PurchaseOrdersPage({
 	canApprove: boolean;
 	approvalLimit: number;
 	addresses: CompanyAddress[];
+	initialPo?: string;
 }) {
 	return (
 		<PageWrapper>
@@ -38,6 +40,7 @@ export default function PurchaseOrdersPage({
 				canApprove={canApprove}
 				approvalLimit={approvalLimit}
 				addresses={addresses}
+				initialPo={initialPo}
 			/>
 		</PageWrapper>
 	);
