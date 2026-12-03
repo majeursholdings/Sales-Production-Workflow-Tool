@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { Button } from "@/components/common/buttons";
 import { Callout } from "@/components/common/card";
@@ -17,7 +17,9 @@ import { nameFieldConfigs, nameRow } from "@/components/forms/nameFields";
 import type { FormFieldConfig } from "@/components/forms/types";
 import { addressLine, isBlankAddress } from "@/lib/address";
 import { CLIENT_SOURCES, type Client } from "@/lib/clients";
-import { joinName } from "@/lib/names";
+import type { TradeTier } from "@/lib/companySettings";
+import { formatNaira } from "@/lib/currency";
+import { joinName, splitName } from "@/lib/names";
 
 const ADDRESS = "address";
 
@@ -36,17 +38,21 @@ type Values = Record<`${typeof ADDRESS}:${string}`, string> & {
 	notes: string;
 };
 
-const SOCIAL_PLATFORMS = [
+const SOCIAL_PLATFORM_NAMES = [
 	"Instagram",
 	"TikTok",
 	"Facebook",
 	"X (Twitter)",
 	"Pinterest",
 	"LinkedIn",
-].map((p) => ({
+] as const;
+
+const SOCIAL_PLATFORMS = SOCIAL_PLATFORM_NAMES.map((p) => ({
 	label: p,
 	value: p,
 }));
+
+const SOURCE_VALUES = new Set(CLIENT_SOURCES.map((s) => s.value));
 
 /** The one extra question each "how did they come to Majeurs?" answer asks. */
 function sourceDetailField(source: string): FormFieldConfig | null {
@@ -85,37 +91,100 @@ function sourceDetailField(source: string): FormFieldConfig | null {
 }
 
 /** The existing client this phone or email already belongs to, if any. */
-function findDuplicate(clients: Client[], phone: string | undefined, email: string | undefined) {
+function findDuplicate(
+	clients: Client[],
+	phone: string | undefined,
+	email: string | undefined,
+	ignoreId?: string,
+) {
 	const phoneKey = phone ? normalizeNigerianPhone(phone) : null;
 	const mail = email?.trim().toLowerCase();
 	return clients.find(
-		(c) => (phoneKey && c.phoneKey === phoneKey) || (mail && c.email.toLowerCase() === mail),
+		(c) =>
+			c.id !== ignoreId &&
+			((phoneKey && c.phoneKey === phoneKey) || (mail && c.email.toLowerCase() === mail)),
 	);
 }
 
+function initialSource(client?: Client): { source: string; sourceDetail: string } {
+	if (!client) return { source: "Referral", sourceDetail: "" };
+	const raw = client.source?.trim() ?? "";
+	if ((SOCIAL_PLATFORM_NAMES as readonly string[]).includes(raw)) {
+		return { source: "Social media", sourceDetail: raw };
+	}
+	if (SOURCE_VALUES.has(raw)) {
+		return { source: raw, sourceDetail: client.sourceDetail ?? "" };
+	}
+	if (raw) {
+		return { source: "Other", sourceDetail: client.sourceDetail || raw };
+	}
+	return { source: "Referral", sourceDetail: client.sourceDetail ?? "" };
+}
+
+function formatTradeTierSummary(tiers?: TradeTier[]): string {
+	if (!tiers?.length) {
+		return "Starts at no discount. Spending is counted from today: 5% after ₦20M, 10% after ₦50M and 20% after ₦100M paid in the last 365 days.";
+	}
+	const sorted = [...tiers].sort((a, b) => a.minSpend - b.minSpend);
+	const parts = sorted.map(
+		(t) => `${t.discountPercent}% after ${formatNaira(t.minSpend).replace(".00", "")}`,
+	);
+	const list =
+		parts.length <= 1
+			? parts[0]
+			: `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+	return `Starts at no discount. Spending is counted from today: ${list} paid in the last 365 days.`;
+}
+
 /**
- * The new-client form: every detail we keep, a duplicate check by phone and
- * email as you type, and the trade program option. Used by the add-client
- * drawer and the quote's client step.
+ * The client form: every detail we keep, a duplicate check by phone and
+ * email as you type, and the trade program option. Used by the add/edit
+ * client drawer and the quote's client step.
  */
 export default function ClientForm({
 	clients,
+	initial,
+	tradeTiers,
 	onSubmit,
-	submitLabel = "Add client",
+	submitLabel,
 	onCancel,
 }: {
 	clients: Client[];
-	onSubmit: (client: Client) => void;
+	/** When set, pre-fills the form to edit an existing client. */
+	initial?: Client;
+	/** Configured Trade program tiers from Settings → Trade program. */
+	tradeTiers?: TradeTier[];
+	onSubmit: (client: Client) => void | Promise<void>;
 	submitLabel?: string;
 	onCancel?: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
+	const isEdit = Boolean(initial);
+	const fallbackNames = initial ? splitName(initial.name) : { firstName: "", surname: "" };
+	const initSource = initialSource(initial);
+	const initPhone =
+		initial?.phone ??
+		(() => {
+			const first = initial?.contact.split(" · ")[0] ?? "";
+			return first === initial?.email ? "" : first;
+		})();
+
 	const methods = useForm<Values>({
 		mode: "onTouched",
 		defaultValues: {
-			source: "Referral",
-			trade: false,
-			preferredContact: "WhatsApp",
-			...addressValues(ADDRESS),
+			title: initial?.title ?? "",
+			firstName: initial?.firstName || fallbackNames.firstName,
+			surname: initial?.surname || fallbackNames.surname,
+			phone: initPhone,
+			email: initial?.email ?? "",
+			birthday: initial?.birthday ?? "",
+			preferredContact: initial?.preferredContact || "WhatsApp",
+			source: initSource.source,
+			sourceDetail: initSource.sourceDetail,
+			trade: initial?.type === "Trade",
+			company: initial?.company ?? "",
+			notes: initial?.notes ?? "",
+			...addressValues(ADDRESS, initial?.addressParts, initial?.location),
 		},
 	});
 	const [source, trade] = useWatch({ control: methods.control, name: ["source", "trade"] });
@@ -202,35 +271,52 @@ export default function ClientForm({
 		];
 	}, [source, trade, country, methods]);
 
-	const submit = (v: Values) => {
+	const submit = async (v: Values) => {
 		const address = addressFromValues(ADDRESS, v);
 		const addressParts = isBlankAddress(address) ? null : address;
-		const phoneKey = normalizeNigerianPhone(v.phone);
-		onSubmit({
-			id: crypto.randomUUID(),
-			name: joinName(v),
-			title: v.title ?? "",
-			firstName: v.firstName.trim(),
-			surname: v.surname.trim(),
-			contact: [v.phone.trim(), v.email?.trim()].filter(Boolean).join(" · "),
-			phoneKey,
-			email: v.email?.trim() ?? "",
-			type: v.trade ? "Trade" : "Individual",
-			company: v.trade ? v.company.trim() : "",
-			location: addressParts ? addressLine(addressParts) : "",
-			addressParts,
-			source: v.source,
-			quotes: 0,
-			spent: 0,
-			last: "No quotes yet",
-			tier: v.trade ? "Starter · no discount yet" : "",
-		});
+		const phone = v.phone.trim();
+		const email = v.email?.trim() ?? "";
+		const phoneKey = normalizeNigerianPhone(phone);
+		const detail = sourceDetailField(v.source) ? (v.sourceDetail?.trim() ?? "") : "";
+
+		setSubmitting(true);
+		try {
+			await onSubmit({
+				id: initial?.id ?? crypto.randomUUID(),
+				name: joinName(v),
+				title: v.title ?? "",
+				firstName: v.firstName.trim(),
+				surname: v.surname.trim(),
+				phone,
+				contact: [phone, email].filter(Boolean).join(" · "),
+				phoneKey,
+				email,
+				type: v.trade ? "Trade" : "Individual",
+				company: v.trade ? v.company.trim() : "",
+				location: addressParts ? addressLine(addressParts) : "",
+				addressParts,
+				birthday: v.birthday?.trim() ?? "",
+				preferredContact: v.preferredContact || "WhatsApp",
+				source: v.source,
+				sourceDetail: detail,
+				notes: v.notes?.trim() ?? "",
+				quotes: initial?.quotes ?? 0,
+				spent: initial?.spent ?? 0,
+				last: initial?.last ?? "No quotes yet",
+				tier: v.trade ? (initial?.tier || "Starter · no discount yet") : "",
+			});
+		} finally {
+			setSubmitting(false);
+		}
 	};
+
+	const buttonLabel = submitLabel ?? (isEdit ? "Save changes" : "Add client");
 
 	return (
 		<MainForm<Values>
 			methods={methods}
 			fields={fields}
+			isLoading={submitting}
 			rowPairs={[
 				nameRow(),
 				["phone", "email"],
@@ -240,7 +326,7 @@ export default function ClientForm({
 			onSubmit={submit}
 			hideRequiredMarks
 			footerSlot={(values) => {
-				const duplicate = findDuplicate(clients, values.phone, values.email);
+				const duplicate = findDuplicate(clients, values.phone, values.email, initial?.id);
 				return (
 					<>
 						{duplicate && (
@@ -266,9 +352,7 @@ export default function ClientForm({
 						{values.trade && (
 							<Callout>
 								<span className="text-small text-fg-secondary">
-									Starts at no discount. Spending is counted from today: 5% after
-									₦20M, 10% after ₦50M and 20% after ₦100M paid in the last 365
-									days.
+									{formatTradeTierSummary(tradeTiers)}
 								</span>
 							</Callout>
 						)}
@@ -277,9 +361,13 @@ export default function ClientForm({
 			}}
 			renderFooter={({ isLoading, canSubmit }) => (
 				<div className="flex flex-wrap items-center justify-end gap-3">
-					{onCancel && <Button onClick={onCancel}>Cancel</Button>}
+					{onCancel && (
+						<Button onClick={onCancel} disabled={isLoading}>
+							Cancel
+						</Button>
+					)}
 					<Button type="submit" variant="primary" disabled={isLoading || !canSubmit}>
-						{submitLabel}
+						{isLoading ? "Saving…" : buttonLabel}
 					</Button>
 				</div>
 			)}

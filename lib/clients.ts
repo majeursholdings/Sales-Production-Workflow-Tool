@@ -12,6 +12,8 @@ export type Client = {
 	surname?: string;
 	/** Phone and email as shown under the name, e.g. "+234 803 555 0142 · name@example.com". */
 	contact: string;
+	/** Raw phone number as entered. */
+	phone?: string;
 	/** The phone in "+234…" form, for spotting duplicates. Null when it isn't a Nigerian mobile number. */
 	phoneKey: string | null;
 	email: string;
@@ -21,7 +23,12 @@ export type Client = {
 	location: string;
 	/** The same address in parts; null for clients saved before addresses were split up. */
 	addressParts?: PostalAddress | null;
+	/** Day and month in "MM-DD" format, e.g. "05-21". */
+	birthday?: string;
+	preferredContact?: string;
 	source: string;
+	sourceDetail?: string;
+	notes?: string;
 	quotes: number;
 	/** Total paid, in naira. */
 	spent: number;

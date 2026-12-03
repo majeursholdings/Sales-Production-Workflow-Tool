@@ -42,17 +42,22 @@ export default function ClientStep({
 	const addClient = (client: Client) =>
 		startAdding(async () => {
 			const [first] = client.contact.split(" · ");
+			const phone = client.phone ?? (first && first !== client.email ? first : "");
 			const result = await createClientAction({
 				title: client.title ?? "",
 				firstName: client.firstName ?? splitName(client.name).firstName,
 				surname: client.surname ?? splitName(client.name).surname,
-				phone: first && first !== client.email ? first : "",
+				phone,
 				email: client.email,
 				type: client.type,
 				company: client.company,
 				location: client.location,
 				addressParts: client.addressParts ?? null,
+				birthday: client.birthday ?? "",
+				preferredContact: client.preferredContact || "WhatsApp",
 				source: client.source,
+				sourceDetail: client.sourceDetail ?? "",
+				notes: client.notes ?? "",
 			});
 			if (!result.ok) {
 				toast.error(result.message);
