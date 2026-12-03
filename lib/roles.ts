@@ -8,6 +8,7 @@ export const APP_ROLES = [
 	"accounting",
 	"procurement",
 	"production",
+	"production_team",
 	"sales",
 	"customer_care",
 ] as const;
@@ -32,6 +33,7 @@ export const TEAM_ROLES = [
 	"accounting",
 	"procurement",
 	"production",
+	"production_team",
 	"sales",
 	"customer_care",
 ] as const;
@@ -43,7 +45,8 @@ export const TEAM_ROLE_LABELS: Record<TeamRole, string> = {
 	gm: "General Manager",
 	accounting: "Accounting",
 	procurement: "Procurement",
-	production: "Production",
+	production: "Production lead",
+	production_team: "Production team",
 	sales: "Sales",
 	customer_care: "Customer care",
 };
@@ -58,7 +61,9 @@ export const TEAM_ROLE_DESCRIPTIONS: Record<TeamRole, string> = {
 	procurement:
 		"Materials, suppliers, stock receiving, purchase orders, custom cost requests, and adding or editing furniture templates.",
 	production:
-		"Job cards, furniture templates (add, edit, delete), machines, and stock quantities (no prices).",
+		"Job cards (create, assign, update), furniture templates (add, edit, delete), machines, and stock quantities (no prices).",
+	production_team:
+		"Works on the job cards they're assigned to: log time, finish steps, record redos, pick parts. Sees job cards, stock levels and furniture types, never prices.",
 	sales: "Build and send quotes, manage clients, and view furniture templates.",
 	customer_care: "Build and send quotes, manage clients, and view furniture templates.",
 };
@@ -104,6 +109,8 @@ export const APP_PERMISSIONS = [
 	"invoices.edit",
 	"work_orders.view",
 	"work_orders.edit_status",
+	"work_orders.work",
+	"materials.view_stock",
 	"purchase_orders.view",
 	"purchase_orders.edit",
 	"audit_log.view",
@@ -156,6 +163,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly AppPermission[]> = {
 		"work_orders.edit_status",
 		"purchase_orders.view",
 	],
+	production_team: ["templates.view", "work_orders.work", "materials.view_stock"],
 	sales: [
 		"templates.view",
 		"quotes.view",
@@ -210,13 +218,26 @@ const ROUTE_ROLE_RULES: Array<{ prefix: string; roles: readonly AppRole[] }> = [
 	{ prefix: "/invoices", roles: ["superadmin", "accounting"] },
 	{ prefix: "/quotes", roles: ["superadmin", "accounting", "sales", "customer_care"] },
 	{ prefix: "/clients", roles: ["superadmin", "accounting", "sales", "customer_care"] },
-	{ prefix: "/work-orders", roles: ["superadmin", "procurement", "production"] },
+	{
+		prefix: "/work-orders",
+		roles: ["superadmin", "procurement", "production", "production_team"],
+	},
 	{
 		prefix: "/furniture-types",
-		roles: ["superadmin", "procurement", "production", "sales", "customer_care"],
+		roles: [
+			"superadmin",
+			"procurement",
+			"production",
+			"production_team",
+			"sales",
+			"customer_care",
+		],
 	},
 	{ prefix: "/machines", roles: ["superadmin", "procurement", "production"] },
-	{ prefix: "/inventory", roles: ["superadmin", "accounting", "procurement", "production"] },
+	{
+		prefix: "/inventory",
+		roles: ["superadmin", "accounting", "procurement", "production", "production_team"],
+	},
 	{ prefix: "/cost-requests", roles: ["superadmin", "procurement", "sales", "customer_care"] },
 	{ prefix: "/suppliers", roles: ["superadmin", "procurement"] },
 	{ prefix: "/purchase-orders", roles: ["superadmin", "accounting", "procurement"] },

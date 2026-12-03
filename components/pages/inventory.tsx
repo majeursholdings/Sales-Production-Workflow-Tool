@@ -14,6 +14,7 @@ export default function InventoryPage({
 	approvalLimit,
 	canEdit,
 	canViewPrices,
+	canViewSuppliers,
 	canCreatePO,
 }: {
 	inventory: Inventory;
@@ -25,6 +26,7 @@ export default function InventoryPage({
 	approvalLimit: number;
 	canEdit: boolean;
 	canViewPrices: boolean;
+	canViewSuppliers: boolean;
 	canCreatePO: boolean;
 }) {
 	return (
@@ -39,6 +41,7 @@ export default function InventoryPage({
 				approvalLimit={approvalLimit}
 				canEdit={canEdit}
 				canViewPrices={canViewPrices}
+				canViewSuppliers={canViewSuppliers}
 				canCreatePO={canCreatePO}
 			/>
 		</PageWrapper>

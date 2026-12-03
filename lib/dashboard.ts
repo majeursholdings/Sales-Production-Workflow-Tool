@@ -78,6 +78,7 @@ const VIEW_OF: Record<AppRole, View> = {
 	accounting: "acct",
 	procurement: "proc",
 	production: "prod",
+	production_team: "prod",
 	sales: "sales",
 	customer_care: "care",
 };

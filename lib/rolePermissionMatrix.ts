@@ -6,7 +6,8 @@ export const MATRIX_ROLE_GROUPS = [
 	"Accounting",
 	"Customer care & sales",
 	"Procurement",
-	"Production",
+	"Production lead",
+	"Production team",
 ] as const;
 
 const GROUP_REPRESENTATIVE_ROLES: readonly (readonly AppRole[])[] = [
@@ -15,6 +16,7 @@ const GROUP_REPRESENTATIVE_ROLES: readonly (readonly AppRole[])[] = [
 	["customer_care", "sales"],
 	["procurement"],
 	["production"],
+	["production_team"],
 ];
 
 const YES = "Yes";
@@ -23,7 +25,7 @@ const NO = "—";
 export type RoleMatrixRow = {
 	permission: string;
 	/** One entry per MATRIX_ROLE_GROUPS column, in the same order. */
-	access: readonly [string, string, string, string, string];
+	access: readonly [string, string, string, string, string, string];
 };
 
 type RolePermissionLookup = Partial<Record<AppRole, ReadonlySet<AppPermission>>>;
@@ -72,12 +74,22 @@ const MATRIX_RULES: readonly { permission: string; evaluate: RuleEvaluator }[] =
 	{
 		permission: "See job cards",
 		evaluate: (has) => {
+			if (has("work_orders.work") && !has("work_orders.view")) return "Specs and quantities";
 			if (!has("work_orders.view")) return NO;
 			if (has("settings.company")) return YES;
 			if (has("work_orders.edit_status")) return "Specs and quantities";
 			if (has("purchase_orders.edit")) return "Shortfalls";
 			return NO;
 		},
+	},
+	{
+		permission: "Update job cards",
+		evaluate: (has) =>
+			has("work_orders.edit_status")
+				? YES
+				: has("work_orders.work")
+					? "Assigned to them"
+					: NO,
 	},
 	{
 		permission: "See furniture types",
@@ -87,7 +99,7 @@ const MATRIX_RULES: readonly { permission: string; evaluate: RuleEvaluator }[] =
 				return YES;
 			}
 			if (has("quotes.create")) return "View, with costs";
-			if (has("work_orders.edit_status")) return "View, no costs";
+			if (has("work_orders.edit_status") || has("work_orders.work")) return "View, no costs";
 			return NO;
 		},
 	},
@@ -136,7 +148,7 @@ export function buildRoleMatrix(permissionsByRole: RolePermissionLookup): RoleMa
 				for (const p of perms) merged.add(p);
 			}
 			return evaluate((p) => merged.has(p));
-		}) as [string, string, string, string, string];
+		}) as [string, string, string, string, string, string];
 
 		return { permission, access };
 	});

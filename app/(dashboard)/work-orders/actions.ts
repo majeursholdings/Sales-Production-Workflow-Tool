@@ -8,7 +8,13 @@ import { addressLine } from "@/lib/address";
 import { postalAddressSchema } from "@/lib/address/schema";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
 import { getCompanyConfig } from "@/lib/data/companySettings";
-import { getJobCard, getQuotesWithoutJobCard, getWorkshopPeople } from "@/lib/data/jobCards";
+import {
+	getAssignablePeople,
+	getJobCard,
+	getQuotesWithoutJobCard,
+	getWorkshopPeople,
+	ownWorkshopName,
+} from "@/lib/data/jobCards";
 import {
 	DELIVERY_STEP,
 	STEP_NAMES,
@@ -20,12 +26,13 @@ import {
 	shortDate,
 	type JobCard,
 } from "@/lib/jobCards";
-import { notifyRoles as sendRoleNotifications } from "@/lib/notifications";
+import { notifyUser, notifyRoles as sendRoleNotifications } from "@/lib/notifications";
 import type { AppRole } from "@/lib/roles";
 import { isValidStorageUrl } from "@/lib/storage";
 import { createClient } from "@/utils/supabase/server";
 
 const NO_ACCESS = "You don't have permission to change job cards.";
+const NOT_ASSIGNED = "You can only update job cards you're assigned to. Ask the production lead.";
 const CLOSED = "This job card is closed: its delivery was accepted.";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
@@ -68,6 +75,20 @@ async function openCard(number: string): Promise<JobCard | string> {
 	if (!card) return "That job card no longer exists.";
 	if (card.closed) return CLOSED;
 	return card;
+}
+
+/**
+ * Who may work on this card: the production lead (or a superadmin), or a
+ * production team member assigned to it. The database checks the same.
+ */
+async function workerOn(card: JobCard) {
+	const lead = await userWith("work_orders.edit_status");
+	if (lead) return { actor: lead, lead: true };
+	const member = await userWith("work_orders.work");
+	if (member && card.assignees.some((a) => a.id === member.id)) {
+		return { actor: member, lead: false };
+	}
+	return null;
 }
 
 /** Saves the step statuses that differ between the card before and after a change. */
@@ -319,8 +340,8 @@ const logSchema = z.object({
 export type TimeLog = z.input<typeof logSchema>;
 
 export async function logTimeAction(number: string, raw: TimeLog): Promise<ActionResult> {
-	const actor = await userWith("work_orders.edit_status");
-	if (!actor) return fail(NO_ACCESS);
+	if (!(await userWith("work_orders.edit_status")) && !(await userWith("work_orders.work")))
+		return fail(NO_ACCESS);
 	const parsed = logSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid time log.");
 	const d = parsed.data;
@@ -328,6 +349,11 @@ export async function logTimeAction(number: string, raw: TimeLog): Promise<Actio
 
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
+	const worker = await workerOn(card);
+	if (!worker) return fail(NOT_ASSIGNED);
+	const { actor } = worker;
+	if (!worker.lead && d.step === DELIVERY_STEP)
+		return fail("Deliveries are recorded by the production lead.");
 
 	const supabase = await createClient();
 	const machineIds = [...new Set(d.machines.map((m) => m.machineId))];
@@ -336,7 +362,7 @@ export async function logTimeAction(number: string, raw: TimeLog): Promise<Actio
 	const names = new Map<string, string>();
 	if (machineIds.length) {
 		const { data, error } = await supabase
-			.from("machines")
+			.from("machine_names")
 			.select("id, name")
 			.in("id", machineIds)
 			.eq("is_archived", false)
@@ -347,7 +373,12 @@ export async function logTimeAction(number: string, raw: TimeLog): Promise<Actio
 			return fail("One of those machines is out of service or no longer exists.");
 	}
 
-	const staff = (await getWorkshopPeople()).find((p) => p.name === d.who);
+	// The production team logs their own time; the lead can log for anyone
+	const own = worker.lead ? null : await ownWorkshopName(actor.id, actor.name);
+	if (own) d.who = own.name;
+	const staff = own
+		? { id: own.staffId }
+		: (await getWorkshopPeople()).find((p) => p.name === d.who);
 
 	const entryId = crypto.randomUUID();
 	const { error } = await supabase.from("job_card_time_entries").insert({
@@ -436,8 +467,8 @@ export type RedoRecord = z.input<typeof redoSchema>;
 
 /** Work found wrong in the workshop: the step goes back to Redo and later finished steps reopen. */
 export async function recordRedoAction(number: string, raw: RedoRecord): Promise<ActionResult> {
-	const actor = await userWith("work_orders.edit_status");
-	if (!actor) return fail(NO_ACCESS);
+	if (!(await userWith("work_orders.edit_status")) && !(await userWith("work_orders.work")))
+		return fail(NO_ACCESS);
 	const parsed = redoSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid redo.");
 	const d = parsed.data;
@@ -445,6 +476,9 @@ export async function recordRedoAction(number: string, raw: RedoRecord): Promise
 
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
+	const worker = await workerOn(card);
+	if (!worker) return fail(NOT_ASSIGNED);
+	const { actor } = worker;
 	const status = card.steps[d.step].status;
 	if (status === "todo" || status === "blocked")
 		return fail("Only a step that has started can be redone.");
@@ -741,13 +775,16 @@ export async function reservePartsAction(
 
 /** Takes a reserved part out of stock: it's been picked for the workshop. */
 export async function pickPartAction(number: string, sku: string): Promise<ActionResult> {
-	const actor = await userWith("work_orders.edit_status");
-	if (!actor) return fail(NO_ACCESS);
+	if (!(await userWith("work_orders.edit_status")) && !(await userWith("work_orders.work")))
+		return fail(NO_ACCESS);
 	if (typeof sku !== "string" || !sku.trim() || sku.length > 100)
 		return fail("Invalid part SKU.");
 	if (typeof number !== "string" || !number.trim()) return fail("Invalid job card.");
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
+	const worker = await workerOn(card);
+	if (!worker) return fail(NOT_ASSIGNED);
+	const { actor } = worker;
 	const supabase = await createClient();
 	const { error } = await supabase.rpc("pick_job_card_part", { p_number: number, p_sku: sku });
 	if (error) return fail(error.message);
@@ -759,6 +796,77 @@ export async function pickPartAction(number: string, sku: string): Promise<Actio
 		entity_id: number,
 		new_values: { sku },
 	});
+
+	revalidateJobCards(number);
+	return { ok: true };
+}
+
+// ─── Assignment ──────────────────────────────────────────────────────────────
+
+const assignSchema = z.array(z.string().uuid()).max(30, "That's too many people for one job card.");
+
+/** The production lead sets who on the production team works on a job card. */
+export async function assignJobCardAction(
+	number: string,
+	rawUserIds: string[],
+): Promise<ActionResult> {
+	const actor = await userWith("work_orders.edit_status");
+	if (!actor) return fail(NO_ACCESS);
+	const parsed = assignSchema.safeParse(rawUserIds);
+	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid people.");
+	const wanted = new Set(parsed.data);
+
+	const card = await openCard(number);
+	if (typeof card === "string") return fail(card);
+
+	const team = await getAssignablePeople();
+	const teamIds = new Set(team.map((p) => p.id));
+	if ([...wanted].some((id) => !teamIds.has(id)))
+		return fail("Only active production team members can be assigned.");
+
+	const current = new Set(card.assignees.map((a) => a.id));
+	const added = [...wanted].filter((id) => !current.has(id));
+	const removed = [...current].filter((id) => !wanted.has(id));
+	if (added.length === 0 && removed.length === 0) return { ok: true };
+
+	const supabase = await createClient();
+	if (removed.length) {
+		const { error } = await supabase
+			.from("job_card_assignees")
+			.delete()
+			.eq("job_card", number)
+			.in("user_id", removed);
+		if (error) return fail(error.message);
+	}
+	if (added.length) {
+		const { error } = await supabase
+			.from("job_card_assignees")
+			.insert(added.map((id) => ({ job_card: number, user_id: id, assigned_by: actor.id })));
+		if (error) return fail(error.message);
+	}
+
+	const nameOf = new Map(team.map((p) => [p.id, p.name]));
+	await Promise.all([
+		supabase.from("audit_logs").insert({
+			actor_id: actor.id,
+			action: "job_card.assigned",
+			entity_type: "job_card",
+			entity_id: number,
+			old_values: { assignees: card.assignees.map((a) => a.name) },
+			new_values: { assignees: [...wanted].map((id) => nameOf.get(id) ?? id) },
+		}),
+		...added.map((id) =>
+			notifyUser({
+				userId: id,
+				eventId: "job_card_assigned",
+				title: `You're on job card ${number}`,
+				body: `${actor.name} assigned you to ${card.client}: ${card.items}. Due ${shortDate(card.due)}.`,
+				href: `/work-orders/${number}`,
+				entityType: "job_card",
+				entityId: number,
+			}),
+		),
+	]);
 
 	revalidateJobCards(number);
 	return { ok: true };

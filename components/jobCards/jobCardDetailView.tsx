@@ -17,10 +17,12 @@ import {
 	ShoppingCart,
 	Timer,
 	Truck,
+	UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
 	addJobCardPartAction,
+	assignJobCardAction,
 	logTimeAction,
 	pickPartAction,
 	recordDeliveryAction,
@@ -52,6 +54,7 @@ import {
 	stepLabel,
 	type DeliveryDraft,
 	type JobCard,
+	type JobCardAssignee,
 	type LinkedPurchaseOrder,
 	type LogDraft,
 	type PartOption,
@@ -60,6 +63,7 @@ import {
 import type { MachineOption } from "@/lib/machines";
 import { PO_STATUS } from "@/lib/purchaseOrders";
 import AddJobCardPartDrawer from "./addJobCardPartDrawer";
+import AssignDrawer from "./assignDrawer";
 import DeliveryDrawer from "./deliveryDrawer";
 import EditJobCardDrawer from "./editJobCardDrawer";
 import FurnitureIcon from "./furnitureIcon";
@@ -75,6 +79,7 @@ type Drawer =
 	| { kind: "delivery" }
 	| { kind: "edit" }
 	| { kind: "addPart" }
+	| { kind: "assign" }
 	| null;
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -98,6 +103,7 @@ export default function JobCardDetailView({
 	people,
 	partOptions,
 	linkedOrders,
+	assignable,
 	viewer,
 }: {
 	card: JobCard;
@@ -110,9 +116,14 @@ export default function JobCardDetailView({
 	partOptions: PartOption[];
 	/** Purchase orders raised for this job card. */
 	linkedOrders: LinkedPurchaseOrder[];
+	/** Production team accounts the lead can assign (empty for everyone else). */
+	assignable: JobCardAssignee[];
 	viewer: {
 		name: string;
+		/** The production lead (or a superadmin): everything on the card. */
 		canEdit: boolean;
+		/** The lead, or a production team member assigned to this card: time, steps, redos, picking. */
+		canWork: boolean;
 		canOpenQuote: boolean;
 		canViewPOs: boolean;
 		canCreatePO: boolean;
@@ -127,6 +138,7 @@ export default function JobCardDetailView({
 	const label = stepLabel(card, figures.current);
 	const open = !card.closed;
 	const editable = viewer.canEdit && open;
+	const workable = viewer.canWork && open;
 	const current = figures.current;
 	const currentStep = current === null ? null : card.steps[current];
 	const canFinishCurrent = current !== null && currentStep?.status !== "blocked";
@@ -136,7 +148,7 @@ export default function JobCardDetailView({
 		.map((s, i) => ({ s, i }))
 		.filter(({ s, i }) => i < 5 && s.status !== "todo" && s.status !== "blocked");
 	const lastStarted = startedSteps.length ? startedSteps[startedSteps.length - 1].i : 0;
-	const canRedo = editable && startedSteps.length > 0;
+	const canRedo = workable && startedSteps.length > 0;
 
 	const existingSkus = new Set(card.parts.map((p) => p.sku));
 	const addableParts = partOptions.filter((p) => !existingSkus.has(p.sku));
@@ -221,6 +233,14 @@ export default function JobCardDetailView({
 				: `Rejection recorded. ${STEP_NAMES[draft.backTo ?? 0]} and the steps after it are reopened.`,
 		);
 
+	const saveAssignees = (userIds: string[]) =>
+		run(
+			assignJobCardAction(card.id, userIds),
+			userIds.length
+				? `Assigned. ${userIds.length === 1 ? "They've" : "They've each"} been notified.`
+				: "Nobody is assigned to this job card now.",
+		);
+
 	const saveDetails = (details: JobCardDetails) =>
 		run(updateJobCardAction(card.id, details), "Job card details saved.");
 
@@ -284,7 +304,7 @@ export default function JobCardDetailView({
 				badge={{ label: label.label, variant: label.tone }}
 				actions={
 					<>
-						{viewer.canEdit && (
+						{viewer.canWork && (
 							<Button
 								variant="primary"
 								disabled={!open}
@@ -299,7 +319,7 @@ export default function JobCardDetailView({
 							triggerClassName={buttonClasses({ icon: true })}
 							trigger={<MoreVertical aria-hidden="true" />}
 						>
-							{viewer.canEdit && (
+							{viewer.canWork && (
 								<>
 									<MenuItem
 										disabled={!canRedo}
@@ -324,6 +344,17 @@ export default function JobCardDetailView({
 										{current === null
 											? "All steps finished"
 											: `Mark ${STEP_NAMES[current].toLowerCase()} finished`}
+									</MenuItem>
+								</>
+							)}
+							{viewer.canEdit && (
+								<>
+									<MenuItem
+										disabled={!open}
+										onSelect={() => setDrawer({ kind: "assign" })}
+									>
+										<UserPlus aria-hidden="true" />
+										Assign people
 									</MenuItem>
 									<MenuItem
 										disabled={!open}
@@ -392,7 +423,7 @@ export default function JobCardDetailView({
 							<span className="text-small text-fg-tertiary">
 								Actual against planned hours
 							</span>
-							{editable && (
+							{workable && (
 								<Button
 									size="sm"
 									className="print:hidden"
@@ -606,7 +637,7 @@ export default function JobCardDetailView({
 										Needed
 									</th>
 									<th scope="col">Status</th>
-									{editable && (
+									{workable && (
 										<th scope="col" className="print:hidden">
 											<span className="sr-only">Actions</span>
 										</th>
@@ -616,7 +647,7 @@ export default function JobCardDetailView({
 							<tbody>
 								{card.parts.length === 0 && (
 									<tr>
-										<td colSpan={editable ? 4 : 3}>
+										<td colSpan={workable ? 4 : 3}>
 											<TableState
 												kind="empty"
 												title="No parts listed"
@@ -641,7 +672,7 @@ export default function JobCardDetailView({
 												{p.status}
 											</StatusBadge>
 										</td>
-										{editable && (
+										{workable && (
 											<td className="text-end print:hidden">
 												{p.status === "Reserved" && (
 													<IconButton
@@ -685,7 +716,40 @@ export default function JobCardDetailView({
 					</Card>
 				</div>
 
-				<aside aria-label="Redos and delivery" className="flex min-w-0 flex-col gap-6">
+				<aside
+					aria-label="People, redos and delivery"
+					className="flex min-w-0 flex-col gap-6"
+				>
+					<Card aria-labelledby="assignees-title" className="gap-1">
+						<div className="mb-2 flex items-center gap-2">
+							<h2 id="assignees-title" className="flex-1">
+								Assigned to
+							</h2>
+							{editable && (
+								<Button
+									size="sm"
+									className="print:hidden"
+									onClick={() => setDrawer({ kind: "assign" })}
+								>
+									<UserPlus />
+									{card.assignees.length ? "Change" : "Assign"}
+								</Button>
+							)}
+						</div>
+						{card.assignees.length === 0 ? (
+							<p className="text-small text-fg-tertiary">
+								Nobody yet.
+								{editable &&
+									" Assign production team members so they can log time and finish steps."}
+							</p>
+						) : (
+							<ul className="flex flex-col gap-1 text-body">
+								{card.assignees.map((a) => (
+									<li key={a.id}>{a.name}</li>
+								))}
+							</ul>
+						)}
+					</Card>
 					<Card aria-labelledby="redos-title" className="gap-1">
 						<h2 id="redos-title" className="mb-2">
 							Redos and rejections
@@ -848,7 +912,7 @@ export default function JobCardDetailView({
 					key={drawer.step}
 					card={card}
 					step={drawer.step}
-					canEdit={viewer.canEdit}
+					canEdit={viewer.canWork}
 					onLog={() => setDrawer({ kind: "log", step: drawer.step })}
 					onSendBack={saveSendBack}
 					onClose={close}
@@ -889,6 +953,14 @@ export default function JobCardDetailView({
 					userName={viewer.name}
 					today={today}
 					onSave={saveDelivery}
+					onClose={close}
+				/>
+			)}
+			{drawer?.kind === "assign" && (
+				<AssignDrawer
+					card={card}
+					people={assignable}
+					onSave={saveAssignees}
 					onClose={close}
 				/>
 			)}

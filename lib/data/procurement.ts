@@ -138,6 +138,53 @@ export async function getPurchaseOrders(): Promise<PurchaseOrder[]> {
 	return fetchPurchaseOrders();
 }
 
+type StockRow = {
+	sku: string;
+	name: string;
+	category: string;
+	unit: string;
+	spec: string;
+	photo_url: string | null;
+	in_stock: number | string;
+	reserved: number | string;
+	reorder_level: number | string;
+};
+
+/**
+ * Stock only, for the production team: read from the part_stock view, which leaves out
+ * costs and suppliers (they can't read the parts table itself).
+ */
+export async function getStockOnlyInventory(): Promise<Inventory> {
+	const supabase = await createClient();
+	const [stockRes, demand] = await Promise.all([
+		supabase
+			.from("part_stock")
+			.select("sku, name, category, unit, spec, photo_url, in_stock, reserved, reorder_level")
+			.eq("is_archived", false)
+			.order("name", { ascending: true }),
+		getPartDemand(),
+	]);
+	if (stockRes.error) throw new Error(`Failed to load stock: ${stockRes.error.message}`);
+	const parts = ((stockRes.data ?? []) as StockRow[]).map((row): Part => ({
+		id: row.sku,
+		sku: row.sku,
+		name: row.name,
+		category: row.category as PartCategory,
+		unit: row.unit,
+		spec: row.spec,
+		unitCost: 0,
+		costUpdatedOn: "",
+		costUpdatedBy: "",
+		inStock: Number(row.in_stock),
+		reserved: Number(row.reserved),
+		reorderLevel: Number(row.reorder_level),
+		supplierId: "",
+		notes: "",
+		photoUrl: row.photo_url ?? undefined,
+	}));
+	return { parts, demand };
+}
+
 export async function getInventory(): Promise<Inventory> {
 	const [parts, demand] = await Promise.all([
 		fetchActiveParts(),

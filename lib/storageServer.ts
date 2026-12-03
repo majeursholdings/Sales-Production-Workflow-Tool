@@ -6,6 +6,8 @@ type Supabase = Awaited<ReturnType<typeof createClient>>;
 
 /** Roles whose routes show machine / job card photos, and cost request photos (mirrors ROUTE_ROLE_RULES). */
 const WORKSHOP_ROLES: readonly AppRole[] = ["superadmin", "procurement", "production"];
+/** Job card photos are also seen by the production team (machine photos aren't). */
+const JOB_CARD_ROLES: readonly AppRole[] = [...WORKSHOP_ROLES, "production_team"];
 const COST_REQUEST_ROLES: readonly AppRole[] = [
 	"superadmin",
 	"procurement",
@@ -29,7 +31,11 @@ export function canUploadToFolder(role: AppRole, folder: StorageFolder): boolean
 				hasPermission(role, "materials.edit")
 			);
 		case "job-cards":
-			return hasPermission(role, "work_orders.edit_status");
+			// The production team adds redo photos on job cards they're assigned to
+			return (
+				hasPermission(role, "work_orders.edit_status") ||
+				hasPermission(role, "work_orders.work")
+			);
 		case "cost-requests":
 			return hasPermission(role, "quotes.create") || hasPermission(role, "materials.edit");
 	}
@@ -49,8 +55,9 @@ export function canReadFromFolder(role: AppRole, folder: StorageFolder): boolean
 				hasPermission(role, "purchase_orders.view")
 			);
 		case "machines":
-		case "job-cards":
 			return WORKSHOP_ROLES.includes(role);
+		case "job-cards":
+			return JOB_CARD_ROLES.includes(role);
 		case "cost-requests":
 			return COST_REQUEST_ROLES.includes(role);
 	}

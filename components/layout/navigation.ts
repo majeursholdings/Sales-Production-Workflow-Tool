@@ -150,6 +150,10 @@ const ROLE_ACCESS: Record<AppRole, { allowed: NavKey[]; tabs: NavKey[] }> = {
 		allowed: ["dashboard", "workOrders", "types", "machines", "inventory"],
 		tabs: ["dashboard", "workOrders", "types", "inventory"],
 	},
+	production_team: {
+		allowed: ["dashboard", "workOrders", "types", "inventory"],
+		tabs: ["dashboard", "workOrders", "types", "inventory"],
+	},
 	sales: QUOTE_MAKER_ACCESS,
 	customer_care: QUOTE_MAKER_ACCESS,
 };

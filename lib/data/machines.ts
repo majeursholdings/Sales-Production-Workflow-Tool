@@ -200,8 +200,9 @@ export async function getMachine(id: string): Promise<Machine | null> {
 /** Machines in service, for logging machine time on a job card. */
 export async function getWorkingMachines(): Promise<MachineOption[]> {
 	const supabase = await createClient();
+	// The price-free view, so the production team can log machine time too
 	const { data, error } = await supabase
-		.from("machines")
+		.from("machine_names")
 		.select("id, name")
 		.eq("is_archived", false)
 		.eq("condition", "working")

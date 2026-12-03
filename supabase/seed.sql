@@ -15,6 +15,7 @@ begin
 			('accounting@test.local', 'Test Accounting', 'accounting', null),
 			('procurement@test.local', 'Test Procurement', 'procurement', null),
 			('production@test.local', 'Test Production', 'production', null),
+			('production_team@test.local', 'Test Production Team', 'production_team', null),
 			('sales@test.local', 'Test Sales', 'sales', null),
 			('customer_care@test.local', 'Test Customer Care', 'customer_care', null)
 		) as t(email, full_name, role, job_title)

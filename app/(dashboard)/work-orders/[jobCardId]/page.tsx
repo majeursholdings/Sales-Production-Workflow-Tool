@@ -4,10 +4,12 @@ import { notFound } from "next/navigation";
 import PageWrapper from "@/components/layout/pageWrapper";
 import JobCardDetailView from "@/components/jobCards/jobCardDetailView";
 import {
+	getAssignablePeople,
 	getJobCard,
 	getJobCardPurchaseOrders,
 	getPartOptions,
 	getWorkshopPeople,
+	ownWorkshopName,
 } from "@/lib/data/jobCards";
 import { getWorkingMachines } from "@/lib/data/machines";
 import { canAccessRoute, hasPermission } from "@/lib/roles";
@@ -28,13 +30,24 @@ export default async function JobCardPage({ params }: PageProps<"/work-orders/[j
 	const card = await getJobCard(decodeURIComponent(jobCardId));
 	if (!card) notFound();
 	const canEdit = hasPermission(user.roleKey, "work_orders.edit_status");
+	// The production team works on the job cards the lead assigned them to
+	const assigned = card.assignees.some((a) => a.id === user.id);
+	const canWork = canEdit || (hasPermission(user.roleKey, "work_orders.work") && assigned);
 	const canViewPOs = hasPermission(user.roleKey, "purchase_orders.view");
 	const canCreatePO = hasPermission(user.roleKey, "purchase_orders.edit");
-	const [machines, people, partOptions, linkedOrders] = await Promise.all([
-		canEdit ? getWorkingMachines() : [],
-		canEdit ? getWorkshopPeople() : [],
+	const [machines, people, partOptions, linkedOrders, assignable] = await Promise.all([
+		canWork ? getWorkingMachines() : [],
+		canEdit
+			? getWorkshopPeople()
+			: canWork
+				? // They log their own time, under their payroll name
+					ownWorkshopName(user.id, user.name).then((own) => [
+						{ id: own.staffId ?? user.id, name: own.name },
+					])
+				: [],
 		canEdit && !card.closed ? getPartOptions() : [],
 		canViewPOs ? getJobCardPurchaseOrders(card.id) : [],
+		canEdit && !card.closed ? getAssignablePeople() : [],
 	]);
 	return (
 		<PageWrapper>
@@ -47,9 +60,11 @@ export default async function JobCardPage({ params }: PageProps<"/work-orders/[j
 				people={people}
 				partOptions={partOptions}
 				linkedOrders={linkedOrders}
+				assignable={assignable}
 				viewer={{
-					name: user.name,
+					name: people.length === 1 && !canEdit ? people[0].name : user.name,
 					canEdit,
+					canWork,
 					canOpenQuote: !!card.quote && canAccessRoute(user.roleKey, "/quotes"),
 					canViewPOs,
 					canCreatePO,

@@ -37,6 +37,12 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
 		emailByDefault: false,
 	},
 	{ id: "note_mention", label: "Someone mentions me in a note", emailByDefault: true },
+	{
+		id: "job_card_assigned",
+		label: "I'm assigned to a job card",
+		hint: "The production lead adds you",
+		emailByDefault: true,
+	},
 ];
 
 export type NotificationChoice = { app: boolean; email: boolean };

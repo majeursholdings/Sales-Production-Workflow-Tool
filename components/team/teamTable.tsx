@@ -26,7 +26,8 @@ const ROLE_GROUPS = [
 	{ value: "accounting", label: "Accounting" },
 	{ value: "care", label: "Customer care & sales" },
 	{ value: "procurement", label: "Procurement" },
-	{ value: "production", label: "Production" },
+	{ value: "production", label: "Production lead" },
+	{ value: "productionTeam", label: "Production team" },
 ] as const;
 
 type RoleGroup = (typeof ROLE_GROUPS)[number]["value"];
@@ -39,6 +40,7 @@ const GROUP_OF: Record<TeamRole, RoleGroup> = {
 	customer_care: "care",
 	procurement: "procurement",
 	production: "production",
+	production_team: "productionTeam",
 };
 
 const ACTIVE = "Active";

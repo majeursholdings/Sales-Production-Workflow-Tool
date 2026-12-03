@@ -161,7 +161,11 @@ export type JobCard = {
 	deliveryPhotos: string[];
 	/** Delivery accepted: the card is closed and takes no more time. */
 	closed: boolean;
+	/** Production team members the lead assigned; only they (and the lead) update it. */
+	assignees: JobCardAssignee[];
 };
+
+export type JobCardAssignee = { id: string; name: string };
 
 // ─── Derived figures ─────────────────────────────────────────────────────────
 

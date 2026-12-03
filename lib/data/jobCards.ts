@@ -5,6 +5,7 @@ import {
 	type DeliveryState,
 	type FurnitureKind,
 	type JobCard,
+	type JobCardAssignee,
 	type LinkedPurchaseOrder,
 	type MachineUse,
 	type Part,
@@ -14,20 +15,23 @@ import {
 	type StepStatus,
 	type WorkshopPerson,
 } from "@/lib/jobCards";
+import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const JOB_CARD_COLUMNS = `number, quote_number, client_name, items_summary, icon, due, address, address_parts,
 	delivery_state, delivery_note, delivery_booked_for, delivery_photo_urls, note, rejected_note, closed,
 	job_card_items(name, kind, spec, qty, sort_order),
-	job_card_parts(sku, qty, reserved, picked, parts(name, spec, unit)),
-	job_card_steps(step_index, status, planned_hours, job_card_step_machines(machine_id, hours, machines(name))),
-	job_card_time_entries(id, step_index, who, worked_on, hours, redo_note, notes, created_at, job_card_time_entry_machines(machine_id, hours, machines(name))),
+	job_card_parts(sku, qty, reserved, picked, part_stock(name, spec, unit)),
+	job_card_steps(step_index, status, planned_hours, job_card_step_machines(machine_id, hours, machine_names(name))),
+	job_card_time_entries(id, step_index, who, worked_on, hours, redo_note, notes, created_at, job_card_time_entry_machines(machine_id, hours, machine_names(name))),
+	job_card_assignees(user_id, assigned_at),
 	job_card_redos(id, step_index, reason, hours, found_at, found_by, happened_on, photo_urls, created_at)`;
 
 type MachineHoursRow = {
 	machine_id: string;
 	hours: number | string;
-	machines: { name: string } | null;
+	/** From the machine_names view: no hourly costs. */
+	machine_names: { name: string } | null;
 };
 
 type JobCardRow = {
@@ -58,7 +62,8 @@ type JobCardRow = {
 		qty: number | string;
 		reserved: number | string;
 		picked: boolean;
-		parts: { name: string; spec: string; unit: string } | null;
+		/** From the part_stock view: no prices. */
+		part_stock: { name: string; spec: string; unit: string } | null;
 	}[];
 	job_card_steps: {
 		step_index: number;
@@ -88,11 +93,12 @@ type JobCardRow = {
 		photo_urls: string[] | null;
 		created_at: string;
 	}[];
+	job_card_assignees: { user_id: string; assigned_at: string }[];
 };
 
 const toMachineUse = (m: MachineHoursRow): MachineUse => ({
 	machineId: m.machine_id,
-	machine: m.machines?.name ?? m.machine_id,
+	machine: m.machine_names?.name ?? m.machine_id,
 	hours: Number(m.hours),
 });
 
@@ -137,7 +143,7 @@ const listWords = (names: string[]) =>
 		? (names[0] ?? "")
 		: `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
-function toJobCard(row: JobCardRow, onOrder: Set<string>): JobCard {
+function toJobCard(row: JobCardRow, onOrder: Set<string>, names: Map<string, string>): JobCard {
 	const steps = STEP_NAMES.map((_, index) => {
 		const step = row.job_card_steps.find((s) => s.step_index === index);
 		return {
@@ -174,9 +180,9 @@ function toJobCard(row: JobCardRow, onOrder: Set<string>): JobCard {
 	const parts: Part[] = row.job_card_parts
 		.map((p) => ({
 			sku: p.sku,
-			name: p.parts?.name ?? p.sku,
-			spec: p.parts?.spec ?? "",
-			qty: qtyLabel(Number(p.qty), p.parts?.unit ?? "unit"),
+			name: p.part_stock?.name ?? p.sku,
+			spec: p.part_stock?.spec ?? "",
+			qty: qtyLabel(Number(p.qty), p.part_stock?.unit ?? "unit"),
 			status: partStatus(p, onOrder.has(`${row.number}|${p.sku}`)),
 		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
@@ -211,7 +217,21 @@ function toJobCard(row: JobCardRow, onOrder: Set<string>): JobCard {
 		rejectedNote: row.rejected_note ?? undefined,
 		deliveryPhotos: row.delivery_photo_urls ?? [],
 		closed: row.closed,
+		assignees: [...row.job_card_assignees]
+			.sort((a, b) => a.assigned_at.localeCompare(b.assigned_at))
+			.map((a) => ({ id: a.user_id, name: names.get(a.user_id) ?? "Former team member" })),
 	};
+}
+
+/** Names of the people assigned across these cards (active accounts only). */
+async function assigneeNames(rows: JobCardRow[]): Promise<Map<string, string>> {
+	const ids = [...new Set(rows.flatMap((r) => r.job_card_assignees.map((a) => a.user_id)))];
+	if (ids.length === 0) return new Map();
+	const supabase = await createClient();
+	const { data } = await supabase.rpc("profile_display_names", { p_ids: ids });
+	return new Map(
+		((data ?? []) as { id: string; full_name: string }[]).map((p) => [p.id, p.full_name]),
+	);
 }
 
 export async function getJobCards(): Promise<JobCard[]> {
@@ -223,8 +243,11 @@ export async function getJobCards(): Promise<JobCard[]> {
 		.order("due", { ascending: true });
 	if (error) throw new Error(`Failed to load job cards: ${error.message}`);
 	const rows = (data ?? []) as unknown as JobCardRow[];
-	const onOrder = await partsOnOrder(rows.filter((r) => !r.closed).map((r) => r.number));
-	return rows.map((row) => toJobCard(row, onOrder));
+	const [onOrder, names] = await Promise.all([
+		partsOnOrder(rows.filter((r) => !r.closed).map((r) => r.number)),
+		assigneeNames(rows),
+	]);
+	return rows.map((row) => toJobCard(row, onOrder, names));
 }
 
 /** One job card by its number, or null when there isn't one (so the page can 404). */
@@ -238,7 +261,50 @@ export async function getJobCard(number: string): Promise<JobCard | null> {
 	if (error) throw new Error(`Failed to load job card: ${error.message}`);
 	if (!data) return null;
 	const row = data as unknown as JobCardRow;
-	return toJobCard(row, row.closed ? new Set() : await partsOnOrder([row.number]));
+	const [onOrder, names] = await Promise.all([
+		row.closed ? Promise.resolve(new Set<string>()) : partsOnOrder([row.number]),
+		assigneeNames([row]),
+	]);
+	return toJobCard(row, onOrder, names);
+}
+
+/**
+ * Active production team accounts, for the lead to assign to job cards.
+ * Server-only (reads user roles with the secret key); callers check the lead's permission.
+ */
+export async function getAssignablePeople(): Promise<JobCardAssignee[]> {
+	if (!hasAdminClient()) return [];
+	const admin = createAdminClient();
+	const { data: roles } = await admin
+		.from("user_roles")
+		.select("user_id")
+		.eq("role", "production_team");
+	const ids = (roles ?? []).map((r) => r.user_id as string);
+	if (ids.length === 0) return [];
+	const { data: profiles } = await admin
+		.from("profiles")
+		.select("id, full_name")
+		.in("id", ids)
+		.eq("is_active", true)
+		.order("full_name");
+	return (profiles ?? []).map((p) => ({ id: p.id as string, name: p.full_name as string }));
+}
+
+/** The payroll name a production team member logs time under (their linked staff record). */
+export async function ownWorkshopName(
+	userId: string,
+	fallback: string,
+): Promise<{ staffId: string | null; name: string }> {
+	if (!hasAdminClient()) return { staffId: null, name: fallback };
+	const { data } = await createAdminClient()
+		.from("staff_members")
+		.select("id, full_name")
+		.eq("user_id", userId)
+		.eq("is_active", true)
+		.maybeSingle();
+	return data
+		? { staffId: data.id as string, name: data.full_name as string }
+		: { staffId: null, name: fallback };
 }
 
 /** Active Production staff who can log time on a job card. */
@@ -358,7 +424,7 @@ export async function getQuotesWithoutJobCard(): Promise<QuoteOption[]> {
 export async function getPartOptions(): Promise<PartOption[]> {
 	const supabase = await createClient();
 	const { data, error } = await supabase
-		.from("parts")
+		.from("part_stock")
 		.select("sku, name, unit, in_stock, reserved")
 		.eq("is_archived", false)
 		.order("name", { ascending: true });

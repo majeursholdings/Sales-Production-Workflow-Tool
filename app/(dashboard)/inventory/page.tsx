@@ -5,6 +5,7 @@ import { getCompanyConfig } from "@/lib/data/companySettings";
 import {
 	getArchivedParts,
 	getInventory,
+	getStockOnlyInventory,
 	getPurchaseOrders,
 	getSupplierCatalog,
 } from "@/lib/data/procurement";
@@ -20,12 +21,16 @@ export default async function InventoryPage() {
 	const canEdit = hasPermission(user.roleKey, "materials.edit");
 	const canViewPrices = hasPermission(user.roleKey, "materials.view_prices");
 	const canCreatePO = hasPermission(user.roleKey, "purchase_orders.edit");
+	// The production team sees stock only: no costs, suppliers or purchase orders
+	const stockOnly = !hasPermission(user.roleKey, "materials.view");
 
 	const [inventory, archivedParts, orders, catalog, settings] = await Promise.all([
-		getInventory(),
+		stockOnly ? getStockOnlyInventory() : getInventory(),
 		canEdit ? getArchivedParts() : Promise.resolve([]),
-		getPurchaseOrders(),
-		getSupplierCatalog(),
+		stockOnly ? Promise.resolve([]) : getPurchaseOrders(),
+		stockOnly
+			? Promise.resolve({ suppliers: [], preferred: {}, materials: [] })
+			: getSupplierCatalog(),
 		getCompanyConfig(),
 	]);
 	const poApprovalLimit = settings.tax.poApprovalLimit;
@@ -39,7 +44,8 @@ export default async function InventoryPage() {
 			approvalLimit={poApprovalLimit}
 			userName={user.name}
 			canEdit={canEdit}
-			canViewPrices={canViewPrices}
+			canViewPrices={canViewPrices && !stockOnly}
+			canViewSuppliers={!stockOnly}
 			canCreatePO={canCreatePO}
 		/>
 	);

@@ -79,14 +79,17 @@ export function toPartRows(
 /** The table's columns. Prices and edit controls follow the signed-in role's permissions. */
 export function partColumns({
 	canViewPrices,
+	canViewSuppliers = true,
 	canEdit,
 	onEdit,
 }: {
 	canViewPrices: boolean;
+	/** False for the production team, who see stock only. */
+	canViewSuppliers?: boolean;
 	canEdit: boolean;
 	onEdit: (part: PartRow) => void;
 }): ColumnDef<PartRow>[] {
-	const cols: ColumnDef<PartRow>[] = [
+	let cols: ColumnDef<PartRow>[] = [
 		{
 			key: "part",
 			header: "Part",
@@ -178,6 +181,7 @@ export function partColumns({
 		});
 	}
 
+	if (!canViewSuppliers) cols = cols.filter((c) => c.key !== "supplier");
 	return cols;
 }
 
@@ -185,6 +189,7 @@ export default function InventoryTable({
 	data,
 	today,
 	canViewPrices,
+	canViewSuppliers,
 	canEdit,
 	onAdd,
 	onEdit,
@@ -192,6 +197,7 @@ export default function InventoryTable({
 	data: PartRow[];
 	today: string;
 	canViewPrices: boolean;
+	canViewSuppliers: boolean;
 	canEdit: boolean;
 	onAdd: () => void;
 	onEdit: (part: PartRow) => void;
@@ -239,7 +245,9 @@ export default function InventoryTable({
 		{ header: "Reserved", value: (p) => p.reserved, kind: "number" },
 		{ header: "Available", value: (p) => p.available, kind: "number" },
 		{ header: "Reorder level", value: (p) => p.reorderLevel, kind: "number" },
-		{ header: "Preferred supplier", value: (p) => p.supplierName },
+		...(canViewSuppliers
+			? [{ header: "Preferred supplier", value: (p: PartRow) => p.supplierName }]
+			: []),
 	];
 
 	const exportParts = async (format: ExportFormat) => {
@@ -260,7 +268,7 @@ export default function InventoryTable({
 	return (
 		<DataTable
 			tableId={INVENTORY_TABLE_ID}
-			columns={partColumns({ canViewPrices, canEdit, onEdit })}
+			columns={partColumns({ canViewPrices, canViewSuppliers, canEdit, onEdit })}
 			rows={rows}
 			pagination={pagination}
 			emptyState={

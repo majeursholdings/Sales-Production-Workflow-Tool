@@ -111,6 +111,7 @@ export default function InventoryPageContent({
 	approvalLimit,
 	canEdit,
 	canViewPrices,
+	canViewSuppliers,
 	canCreatePO,
 }: {
 	inventory: Inventory;
@@ -122,6 +123,8 @@ export default function InventoryPageContent({
 	approvalLimit: number;
 	canEdit: boolean;
 	canViewPrices: boolean;
+	/** False for the production team, who see stock only. */
+	canViewSuppliers: boolean;
 	canCreatePO: boolean;
 }) {
 	const router = useRouter();
@@ -261,6 +264,7 @@ export default function InventoryPageContent({
 					data={rows}
 					today={today}
 					canViewPrices={canViewPrices}
+					canViewSuppliers={canViewSuppliers}
 					canEdit={canEdit}
 					onAdd={() => setDrawer({ kind: "add" })}
 					onEdit={(p) => setDrawer({ kind: "edit", sku: p.sku, inStockWas: p.inStock })}
