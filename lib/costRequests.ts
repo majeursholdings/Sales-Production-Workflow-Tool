@@ -41,6 +41,8 @@ export type RequestPart = {
 	doubt?: string;
 	/** The requester asked procurement to add it to inventory. */
 	askedToAdd?: boolean;
+	/** Inventory SKU created when procurement approved and added this one-off part. */
+	addedSku?: string | null;
 	/** A one-off price suggested from similar work, for a missing part. */
 	suggestion?: { unitCost: number; supplierId: string; leadDays: number };
 	substitutes?: Substitute[];
@@ -224,7 +226,7 @@ export function reviewOf(r: CostRequest, inventory: Inventory): Review {
 		const oneOff = missing && res?.kind === "oneOff" ? res : undefined;
 		const dropped = unsure && res?.kind === "drop";
 
-		const sku = sub?.sku ?? part.sku;
+		const sku = part.addedSku ?? sub?.sku ?? part.sku;
 		const qty = dropped ? 0 : (sub?.qty ?? part.qty);
 		const unitCost = sub
 			? sub.unitCost

@@ -165,7 +165,7 @@ const ROUTE_ROLE_RULES: Array<{ prefix: string; roles: readonly AppRole[] }> = [
 	},
 	{ prefix: "/machines", roles: ["md", "gm", "procurement", "production"] },
 	{ prefix: "/inventory", roles: ["md", "gm", "accounting", "procurement", "production"] },
-	{ prefix: "/cost-requests", roles: ["md", "gm", "procurement"] },
+	{ prefix: "/cost-requests", roles: ["md", "gm", "procurement", "sales", "customer_care"] },
 	{ prefix: "/suppliers", roles: ["md", "gm", "procurement"] },
 	{ prefix: "/purchase-orders", roles: ["md", "gm", "accounting", "procurement"] },
 ];

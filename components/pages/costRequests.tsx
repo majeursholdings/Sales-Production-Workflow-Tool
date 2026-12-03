@@ -9,11 +9,15 @@ export default function CostRequestsPage({
 	inventory,
 	catalog,
 	now,
+	canReview,
+	initialRequestId,
 }: {
 	requests: CostRequest[];
 	inventory: Inventory;
 	catalog: SupplierCatalog;
 	now: string;
+	canReview: boolean;
+	initialRequestId?: string;
 }) {
 	return (
 		<PageWrapper>
@@ -22,6 +26,8 @@ export default function CostRequestsPage({
 				inventory={inventory}
 				catalog={catalog}
 				now={now}
+				canReview={canReview}
+				initialRequestId={initialRequestId}
 			/>
 		</PageWrapper>
 	);

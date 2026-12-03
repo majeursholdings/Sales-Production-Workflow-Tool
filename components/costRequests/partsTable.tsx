@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/common/badge";
 import type { FormFieldConfig } from "@/components/forms/types";
 import MaterialThumb from "@/components/suppliers/materialThumb";
@@ -195,10 +196,18 @@ function FixRow({
 									name: key("supplier"),
 									type: "select",
 									label: "Supplier",
+									placeholder:
+										catalog.suppliers.length === 0
+											? "No active suppliers"
+											: "Pick a supplier",
 									options: catalog.suppliers.map((s) => ({
 										label: s.business,
 										value: s.id,
 									})),
+									validation: {
+										validate: (v: string) =>
+											!!String(v ?? "").trim() || "Pick who makes it",
+									},
 								})}
 								{field({
 									name: key("lead"),
@@ -213,6 +222,18 @@ function FixRow({
 									},
 								})}
 							</div>
+							{catalog.suppliers.length === 0 && (
+								<p className="text-small text-fg-secondary">
+									No active suppliers yet.{" "}
+									<Link
+										href="/suppliers"
+										className="font-bold text-accent-fg hover:underline"
+									>
+										Add a supplier first
+									</Link>
+									.
+								</p>
+							)}
 							{field({
 								name: key("addInv"),
 								type: "checkbox",

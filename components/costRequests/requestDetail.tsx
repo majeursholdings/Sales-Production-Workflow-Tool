@@ -79,6 +79,7 @@ export default function RequestDetail({
 	review,
 	catalog,
 	now,
+	canReview,
 	focus,
 	pending,
 	onFocus,
@@ -93,6 +94,7 @@ export default function RequestDetail({
 	review: Review;
 	catalog: SupplierCatalog;
 	now: string;
+	canReview: boolean;
 	focus: string | null;
 	/** A change is being saved: actions are disabled until it's done. */
 	pending: boolean;
@@ -270,12 +272,12 @@ export default function RequestDetail({
 						<div>
 							<dt className="text-small text-fg-tertiary">Size · quantity</dt>
 							<dd>
-								{request.size} · {request.quantity}
+								{request.size ? `${request.size} · ${request.quantity}` : request.quantity}
 							</dd>
 						</div>
 						<div className="col-span-2">
 							<dt className="text-small text-fg-tertiary">Notes from {by}</dt>
-							<dd className="text-fg-secondary">{request.notes}</dd>
+							<dd className="text-fg-secondary">{request.notes || "—"}</dd>
 						</div>
 					</dl>
 				</div>
@@ -306,7 +308,7 @@ export default function RequestDetail({
 						request={request}
 						rows={review.rows}
 						catalog={catalog}
-						editable={open}
+						editable={open && canReview}
 						focus={focus}
 						onFocus={onFocus}
 						field={field}
@@ -369,7 +371,39 @@ export default function RequestDetail({
 				</section>
 			)}
 
-			{open && asking && (
+			{open && !canReview && (
+				<form
+					noValidate
+					aria-labelledby={`${id}-reply-title`}
+					onSubmit={askForm.handleSubmit(async (v) => {
+						if (!(await onAsk(v.question.trim()))) return;
+						askForm.reset();
+					})}
+					className="flex flex-col gap-4 border-t border-line pt-5"
+				>
+					<h3 id={`${id}-reply-title`} className="text-h3">
+						Reply to procurement
+					</h3>
+					{askField({
+						name: "question",
+						type: "textarea",
+						label: "Message",
+						placeholder: "Share clarifications, client preferences, or finish details…",
+						rows: 3,
+						description: "Procurement gets notified immediately when you reply.",
+						validation: {
+							validate: (v: string) => !!v?.trim() || "Write your reply",
+						},
+					})}
+					<div className="flex flex-wrap gap-3">
+						<Button type="submit" variant="primary" disabled={pending}>
+							{pending ? "Sending…" : "Send reply"}
+						</Button>
+					</div>
+				</form>
+			)}
+
+			{open && canReview && asking && (
 				<form
 					noValidate
 					aria-labelledby={`${id}-ask-title`}
@@ -409,9 +443,11 @@ export default function RequestDetail({
 					})}
 					<div className="flex flex-wrap gap-3">
 						<Button type="submit" variant="primary" disabled={pending}>
-							Send question
+							{pending ? "Sending…" : "Send question"}
 						</Button>
-						<Button onClick={() => setAsking(false)}>Cancel</Button>
+						<Button disabled={pending} onClick={() => setAsking(false)}>
+							Cancel
+						</Button>
 					</div>
 				</form>
 			)}
@@ -426,14 +462,16 @@ export default function RequestDetail({
 						<strong>Marked can&apos;t source: {request.declineReason}.</strong> {by} can
 						change the design or remove the line from {request.quote}.
 						{request.alternative && ` Suggested instead: ${request.alternative}`}{" "}
-						<Button variant="ghost" size="sm" disabled={pending} onClick={onReopen}>
-							Reopen request
-						</Button>
+						{canReview && (
+							<Button variant="ghost" size="sm" disabled={pending} onClick={onReopen}>
+								Reopen request
+							</Button>
+						)}
 					</p>
 				</div>
 			)}
 
-			{open && !asking && (
+			{open && canReview && !asking && (
 				<form
 					noValidate
 					onSubmit={approveForm.handleSubmit((v) =>
@@ -453,9 +491,11 @@ export default function RequestDetail({
 							variant="primary"
 							disabled={pending || review.open > 0}
 						>
-							Approve parts list
+							{pending ? "Saving…" : "Approve parts list"}
 						</Button>
-						<Button onClick={() => setAsking(true)}>Ask a question</Button>
+						<Button disabled={pending} onClick={() => setAsking(true)}>
+							Ask a question
+						</Button>
 						<Button
 							variant="danger"
 							disabled={pending}
@@ -486,7 +526,7 @@ export default function RequestDetail({
 						by {request.approvedBy}. The line on{" "}
 						<Link href={`/quotes/${request.quote}`}>{request.quote}</Link> can now be
 						priced.
-						{request.newPiece && request.saveAsType && (
+						{canReview && request.newPiece && request.saveAsType && (
 							<>
 								{" "}
 								Next:{" "}
@@ -500,15 +540,18 @@ export default function RequestDetail({
 				</div>
 			)}
 
-			{declining && (
+			{declining && canReview && (
 				<ConfirmDialog
 					title={`Can't source the ${request.title.toLowerCase()}?`}
 					confirmLabel="Mark can't source"
 					cancelLabel="Keep request open"
+					busy={pending}
 					onConfirm={declineForm.handleSubmit(async (v) => {
 						if (await onDecline(v.reason, v.alternative.trim())) setDeclining(false);
 					})}
-					onCancel={() => setDeclining(false)}
+					onCancel={() => {
+						if (!pending) setDeclining(false);
+					}}
 				>
 					<div className="flex flex-col gap-4">
 						<p>

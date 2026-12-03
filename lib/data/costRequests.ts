@@ -42,6 +42,7 @@ type PartRow = {
 	one_off_supplier_id: string | null;
 	one_off_lead_days: number | null;
 	add_to_inventory: boolean;
+	added_sku: string | null;
 	cost_request_substitutes: SubstituteRow[];
 };
 
@@ -85,7 +86,7 @@ const COLUMNS = `id, title, target, new_piece, client_name, quote_number, reques
 	cost_request_parts(id, position, name, sku, use, qty, unit_cost, confidence, kind, note,
 		pin_x, pin_y, doubt, asked_to_add, suggested_unit_cost, suggested_supplier_id,
 		suggested_lead_days, resolution, substitute_id, one_off_unit_cost, one_off_supplier_id,
-		one_off_lead_days, add_to_inventory,
+		one_off_lead_days, add_to_inventory, added_sku,
 		cost_request_substitutes!cost_request_substitutes_part_id_fkey(id, position, name, sku, qty, unit_cost, why)),
 	cost_request_messages(id, author_id, author_name, body, created_at)`;
 
@@ -124,6 +125,7 @@ const toPart = (row: PartRow): RequestPart => ({
 	pin: row.pin_x === null || row.pin_y === null ? null : [Number(row.pin_x), Number(row.pin_y)],
 	doubt: row.doubt ?? undefined,
 	askedToAdd: row.asked_to_add,
+	addedSku: row.added_sku,
 	suggestion:
 		row.suggested_unit_cost === null
 			? undefined

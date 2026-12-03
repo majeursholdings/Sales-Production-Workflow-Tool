@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import {
@@ -10,9 +10,11 @@ import {
 	postCostRequestMessageAction,
 	reopenCostRequestAction,
 } from "@/app/(dashboard)/cost-requests/actions";
+import { Card } from "@/components/common/card";
 import { FormField } from "@/components/forms";
 import type { FormFieldConfig } from "@/components/forms/types";
 import PageTitle from "@/components/layout/pageTitle";
+import { TableState } from "@/components/tables";
 import {
 	firstName,
 	fixDefaults,
@@ -41,35 +43,73 @@ export default function CostRequestsPageContent({
 	inventory,
 	catalog,
 	now,
+	canReview,
+	initialRequestId,
 }: {
 	requests: CostRequest[];
 	inventory: Inventory;
 	catalog: SupplierCatalog;
 	/** ISO date-time, for "3 hours ago". */
 	now: string;
+	/** True for procurement/MD/GM reviewers; false for requesters viewing their own requests. */
+	canReview: boolean;
+	/** From ?request=, e.g. when opened from a notification or AI Agent run. */
+	initialRequestId?: string;
 }) {
-	const [filter, setFilter] = useState<ListFilter>("open");
-	const [selected, setSelected] = useState<string | null>(
-		() => requests.find((r) => r.status === "open")?.id ?? requests[0]?.id ?? null,
+	const initialMatch = initialRequestId
+		? requests.find((r) => r.id === initialRequestId)
+		: undefined;
+
+	const [filter, setFilter] = useState<ListFilter>(() =>
+		initialMatch && initialMatch.status !== "open" ? "" : "open",
 	);
+	const [selected, setSelected] = useState<string | null>(
+		() =>
+			initialMatch?.id ??
+			requests.find((r) => r.status === "open")?.id ??
+			requests[0]?.id ??
+			null,
+	);
+	const [prevInitialRequestId, setPrevInitialRequestId] = useState(initialRequestId);
+	if (initialRequestId !== prevInitialRequestId) {
+		setPrevInitialRequestId(initialRequestId);
+		const match = initialRequestId ? requests.find((r) => r.id === initialRequestId) : undefined;
+		if (match) {
+			setSelected(match.id);
+			if (match.status !== "open" && filter === "open") {
+				setFilter("");
+			}
+		}
+	}
+
 	const [focus, setFocus] = useState<string | null>(null);
 	const [pending, startTransition] = useTransition();
+
+	const fallbackSupplierId = catalog.suppliers[0]?.id ?? "";
+	const defaultFixValues = useMemo(
+		() => fixDefaults(requests, fallbackSupplierId),
+		[requests, fallbackSupplierId],
+	);
 
 	// Procurement's choices for every flagged part, kept while switching between requests.
 	// New requests from a refresh get their defaults; choices already made are kept.
 	const form = useForm<FixValues>({
 		mode: "onTouched",
-		values: fixDefaults(requests, catalog.suppliers[0]?.id ?? ""),
+		values: defaultFixValues,
 		resetOptions: { keepDirtyValues: true },
 	});
 	const values = useWatch({ control: form.control }) as FixValues;
 
 	const withChoices = (r: CostRequest) =>
-		r.status === "open" ? { ...r, resolutions: resolutionsFrom(values, r) } : r;
+		canReview && r.status === "open" ? { ...r, resolutions: resolutionsFrom(values, r) } : r;
 	const reviews = Object.fromEntries(
 		requests.map((r) => [r.id, reviewOf(withChoices(r), inventory)]),
 	);
-	const current = requests.find((r) => r.id === selected);
+	const current =
+		requests.find((r) => r.id === selected) ??
+		requests.find((r) => r.status === "open") ??
+		requests[0] ??
+		null;
 
 	const field = (config: FormFieldConfig) => (
 		<FormField
@@ -85,9 +125,11 @@ export default function CostRequestsPageContent({
 	);
 
 	const approve = async (saveAsType: boolean) => {
-		if (!current) return;
+		if (!current || !canReview) return;
 		const keys = current.parts.flatMap((p) =>
-			["cost", "lead", "category", "unit"].map((f) => fixKey(current.id, p.id, f)),
+			["cost", "supplier", "lead", "category", "unit"].map((f) =>
+				fixKey(current.id, p.id, f),
+			),
 		);
 		if (!(await form.trigger(keys))) return;
 		startTransition(async () => {
@@ -115,14 +157,18 @@ export default function CostRequestsPageContent({
 					toast.error(result.message);
 					return resolve(false);
 				}
-				toast.success(`Question sent to ${firstName(current.requestedBy)}.`);
+				toast.success(
+					canReview
+						? `Question sent to ${firstName(current.requestedBy)}.`
+						: "Reply sent to procurement.",
+				);
 				resolve(true);
 			});
 		});
 
 	const decline = (reason: DeclineReason, alternative: string) =>
 		new Promise<boolean>((resolve) => {
-			if (!current) return resolve(false);
+			if (!current || !canReview) return resolve(false);
 			startTransition(async () => {
 				const result = await declineCostRequestAction(current.id, { reason, alternative });
 				if (!result.ok) {
@@ -135,7 +181,7 @@ export default function CostRequestsPageContent({
 		});
 
 	const reopen = () => {
-		if (!current) return;
+		if (!current || !canReview) return;
 		startTransition(async () => {
 			const result = await reopenCostRequestAction(current.id);
 			if (!result.ok) {
@@ -164,45 +210,69 @@ export default function CostRequestsPageContent({
 
 	return (
 		<>
-			<PageTitle {...costRequestsTitle} />
-			<div className="flex flex-wrap items-start gap-6">
-				<RequestList
-					requests={requests}
-					reviews={reviews}
-					selected={selected}
-					filter={filter}
-					now={now}
-					onFilter={setFilter}
-					onSelect={(id) => {
-						setSelected(id);
-						setFocus(null);
-					}}
-				/>
-				{current ? (
-					<RequestDetail
-						key={current.id}
-						request={current}
-						review={reviews[current.id]}
-						catalog={catalog}
-						now={now}
-						focus={focus}
-						pending={pending}
-						onFocus={setFocus}
-						field={field}
-						onApprove={approve}
-						onAsk={ask}
-						onDecline={decline}
-						onReopen={reopen}
-						onAddImages={addImages}
+			<PageTitle
+				pageTitle={costRequestsTitle.pageTitle}
+				pageDescription={
+					canReview
+						? costRequestsTitle.pageDescription
+						: "Your custom design requests sent to procurement for pricing. Reply to any questions or add close-up photos here."
+				}
+			/>
+			{requests.length === 0 ? (
+				<Card>
+					<TableState
+						kind="empty"
+						title="No cost requests yet"
+						description={
+							canReview
+								? "They arrive here when sales quotes a custom design the parts agent can't fully match."
+								: "Custom designs you send to procurement from the quote builder will appear here."
+						}
 					/>
-				) : (
-					<p className="flex-[999_1_640px] rounded-lg border border-line bg-surface p-10 text-center text-body text-fg-secondary">
-						{requests.length === 0
-							? "No cost requests yet. They arrive here when sales quotes a custom design the parts agent can't fully match."
-							: "Pick a request from the list to review it."}
-					</p>
-				)}
-			</div>
+				</Card>
+			) : (
+				<div className="flex flex-wrap items-start gap-6">
+					<RequestList
+						requests={requests}
+						reviews={reviews}
+						selected={current?.id ?? null}
+						filter={filter}
+						now={now}
+						onFilter={setFilter}
+						onSelect={(id) => {
+							setSelected(id);
+							setFocus(null);
+						}}
+					/>
+					{current ? (
+						<RequestDetail
+							key={current.id}
+							request={current}
+							review={reviews[current.id]}
+							catalog={catalog}
+							now={now}
+							canReview={canReview}
+							focus={focus}
+							pending={pending}
+							onFocus={setFocus}
+							field={field}
+							onApprove={approve}
+							onAsk={ask}
+							onDecline={decline}
+							onReopen={reopen}
+							onAddImages={addImages}
+						/>
+					) : (
+						<Card className="flex-[999_1_640px]">
+							<TableState
+								kind="empty"
+								title="Pick a request"
+								description="Choose a cost request from the list on the left to review it."
+							/>
+						</Card>
+					)}
+				</div>
+			)}
 		</>
 	);
 }

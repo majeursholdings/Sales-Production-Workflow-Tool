@@ -9,26 +9,67 @@ import {
 	reviewOf,
 	type Resolution,
 } from "@/lib/costRequests";
+import { formatNaira } from "@/lib/currency";
 import { getCostRequest } from "@/lib/data/costRequests";
 import { getInventory } from "@/lib/data/procurement";
-import { formatNaira } from "@/lib/currency";
 import { PART_CATEGORIES, suggestSku } from "@/lib/inventory";
 import { notifyUser } from "@/lib/notifications";
 import { hasPermission } from "@/lib/roles";
 import { getCurrentUser } from "@/lib/session";
 import { isValidStorageUrl } from "@/lib/storage";
+import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const NO_ACCESS = "You don't have permission to review cost requests.";
 const NOT_OPEN = "This request is already closed. Refresh to see its latest state.";
+const MAX_REQUEST_IMAGES = 12;
 
 function revalidateRequests(stockChanged = false) {
 	revalidatePath("/cost-requests");
 	revalidatePath("/ai-agent");
+	revalidatePath("/quotes", "layout");
+	revalidatePath("/");
 	if (stockChanged) {
 		revalidatePath("/inventory");
 		revalidatePath("/suppliers", "layout");
+		revalidatePath("/purchase-orders", "layout");
 	}
+}
+
+async function notifyReviewers(
+	payload: {
+		eventId: string;
+		title: string;
+		body: string;
+		href: string;
+		entityId: string;
+		dedupeKey?: string;
+	},
+	excludeUserId: string,
+) {
+	if (!hasAdminClient()) return;
+	const admin = createAdminClient();
+	const { data: roleRows } = await admin
+		.from("user_roles")
+		.select("user_id")
+		.in("role", ["procurement", "md", "gm"]);
+	const ids = [...new Set((roleRows ?? []).map((r) => r.user_id as string))].filter(
+		(uid) => uid !== excludeUserId,
+	);
+	await Promise.all(
+		ids.map((userId) =>
+			notifyUser({
+				userId,
+				eventId: payload.eventId,
+				title: payload.title,
+				body: payload.body,
+				href: payload.href,
+				entityType: "cost_request",
+				entityId: payload.entityId,
+				dedupeKey: payload.dedupeKey,
+			}),
+		),
+	);
 }
 
 // ─── Raise a request (quote builder's custom design flow) ────────────────────
@@ -170,6 +211,17 @@ export async function createCostRequestAction(
 			entity_id: id,
 			new_values: { quote: r.quote, title: r.title, parts: r.parts.length },
 		}),
+		notifyReviewers(
+			{
+				eventId: "cost_request_created",
+				title: `New cost request ${id}`,
+				body: `${actor.name} requested pricing for "${r.title}" (${r.client}, quote ${r.quote}).`,
+				href: `/cost-requests?request=${encodeURIComponent(id)}`,
+				entityId: id,
+				dedupeKey: `cost_request_created:${id}`,
+			},
+			actor.id,
+		),
 	]);
 
 	revalidateRequests();
@@ -178,7 +230,7 @@ export async function createCostRequestAction(
 
 // ─── Questions and replies ───────────────────────────────────────────────────
 
-const messageSchema = z.string().trim().min(1, "Write your question").max(2000);
+const messageSchema = z.string().trim().min(1, "Write your message").max(2000);
 
 /** Procurement asks the requester a question, or the requester replies. */
 export async function postCostRequestMessageAction(
@@ -187,7 +239,7 @@ export async function postCostRequestMessageAction(
 ): Promise<ActionResult> {
 	const user = await getCurrentUser();
 	const parsed = messageSchema.safeParse(text);
-	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Write your question.");
+	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Write your message.");
 
 	const supabase = await createClient();
 	const { data: request, error: readError } = await supabase
@@ -219,6 +271,17 @@ export async function postCostRequestMessageAction(
 			entityType: "cost_request",
 			entityId: id,
 		});
+	} else if (isRequester) {
+		await notifyReviewers(
+			{
+				eventId: "cost_request_question",
+				title: `Reply on cost request ${id}`,
+				body: `${user.name} replied on "${request.title}": ${parsed.data}`,
+				href: `/cost-requests?request=${encodeURIComponent(id)}`,
+				entityId: id,
+			},
+			user.id,
+		);
 	}
 
 	revalidateRequests();
@@ -267,9 +330,15 @@ export async function addCostRequestImagesAction(
 		.from("cost_request_images")
 		.select("position")
 		.eq("request_id", id)
-		.order("position", { ascending: false })
-		.limit(1);
+		.order("position", { ascending: false });
 	if (posError) return fail(posError.message);
+
+	const existingCount = existing?.length ?? 0;
+	if (existingCount + parsed.data.length > MAX_REQUEST_IMAGES) {
+		return fail(
+			`A cost request can have at most ${MAX_REQUEST_IMAGES} reference photos (${existingCount} already attached).`,
+		);
+	}
 	const start = Number(existing?.[0]?.position ?? -1) + 1;
 
 	const { error } = await supabase.from("cost_request_images").insert(
@@ -281,6 +350,17 @@ export async function addCostRequestImagesAction(
 		})),
 	);
 	if (error) return fail(error.message);
+
+	const { error: auditError } = await supabase.from("audit_logs").insert({
+		actor_id: user.id,
+		action: "cost_request.images_added",
+		entity_type: "cost_request",
+		entity_id: id,
+		new_values: { count: parsed.data.length },
+	});
+	if (auditError) {
+		console.error("Failed to log cost request image addition:", auditError.message);
+	}
 
 	revalidateRequests();
 	return { ok: true };
@@ -349,8 +429,33 @@ export async function approveCostRequestAction(
 		);
 	}
 
-	// One-off parts to add to inventory: a fresh SKU each, from the category and name
 	const supabase = await createClient();
+
+	// Verify any referenced suppliers actually exist and are active
+	const oneOffSupplierIds = [
+		...new Set(
+			Object.values(resolutions)
+				.filter(
+					(r): r is Extract<Resolution, { kind: "oneOff" }> =>
+						r.kind === "oneOff" && !!r.supplierId,
+				)
+				.map((r) => r.supplierId),
+		),
+	];
+	if (oneOffSupplierIds.length > 0) {
+		const { data: supRows, error: supError } = await supabase
+			.from("suppliers")
+			.select("id")
+			.in("id", oneOffSupplierIds)
+			.eq("is_active", true);
+		if (supError) return fail(supError.message);
+		const validSuppliers = new Set((supRows ?? []).map((s) => s.id as string));
+		if (oneOffSupplierIds.some((sid) => !validSuppliers.has(sid))) {
+			return fail("One of the selected suppliers could not be found or is inactive.");
+		}
+	}
+
+	// One-off parts to add to inventory: a fresh SKU each, from the category and name
 	const newParts: {
 		partId: string;
 		sku: string;
@@ -520,16 +625,30 @@ export async function reopenCostRequestAction(id: string): Promise<ActionResult>
 		.update({ status: "open", decline_reason: null, alternative: null, resolved_at: null })
 		.eq("id", id)
 		.eq("status", "declined")
-		.select("id");
+		.select("id, requested_by, title");
 	if (error) return fail(error.message);
 	if (!data?.length) return fail("Only requests marked can't source can be reopened.");
 
-	await supabase.from("audit_logs").insert({
-		actor_id: actor.id,
-		action: "cost_request.reopened",
-		entity_type: "cost_request",
-		entity_id: id,
-	});
+	const reopened = data[0];
+	await Promise.all([
+		supabase.from("audit_logs").insert({
+			actor_id: actor.id,
+			action: "cost_request.reopened",
+			entity_type: "cost_request",
+			entity_id: id,
+		}),
+		reopened.requested_by && reopened.requested_by !== actor.id
+			? notifyUser({
+					userId: reopened.requested_by as string,
+					eventId: "cost_request_priced",
+					title: `Cost request ${id} reopened`,
+					body: `${actor.name} reopened "${reopened.title}" for review.`,
+					href: `/cost-requests?request=${encodeURIComponent(id)}`,
+					entityType: "cost_request",
+					entityId: id,
+				})
+			: null,
+	]);
 
 	revalidateRequests();
 	return { ok: true };
