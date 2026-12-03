@@ -90,8 +90,23 @@ export type AgentAsset = {
 	}[];
 };
 
+/** Someone at their daily run limit asking the MD or GM for more. */
+export type AgentRunRequest = {
+	id: string;
+	userName: string;
+	/** The Lagos day the extra runs are for (YYYY-MM-DD). */
+	day: string;
+	extraRuns: number;
+	note: string;
+	requestedAt: string;
+};
+
 export type AgentHubData = {
 	runs: AgentRunRecord[];
+	/** Pending requests for more runs, newest first. */
+	runRequests: AgentRunRequest[];
+	/** Today's date in Lagos (YYYY-MM-DD), the day run limits count in. */
+	today: string;
 	assets: AgentAsset[];
 	settings: AiSettingsView;
 	rules: AgentRules;

@@ -1,5 +1,6 @@
 "use server";
 
+import { exactIMatch } from "@/lib/likePattern";
 import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { CACHE_TAGS } from "@/lib/cacheTags";
@@ -35,10 +36,7 @@ const costItemSchema = z.object({
 	note: z.string().trim().max(500, "Notes must be under 500 characters").default(""),
 	type: z.enum(["Direct", "Indirect"]),
 	per: z.string().trim().min(1, "Select how this item is charged").max(40),
-	amount: z
-		.number()
-		.min(0, "Amount cannot be negative")
-		.max(MAX_MONEY, "Amount looks too high"),
+	amount: z.number().min(0, "Amount cannot be negative").max(MAX_MONEY, "Amount looks too high"),
 });
 
 const contingencySchema = z.object({
@@ -179,11 +177,11 @@ export async function saveCostItemAction(
 		.from("cost_items")
 		.select("id")
 		.eq("is_active", true)
-		.ilike("name", input.name);
+		.filter("name", "imatch", exactIMatch(input.name));
 	if (input.id) {
 		duplicateQuery = duplicateQuery.neq("id", input.id);
 	}
-	const { data: duplicate } = await duplicateQuery.maybeSingle();
+	const { data: duplicate } = await duplicateQuery.limit(1).maybeSingle();
 	if (duplicate) {
 		return { ok: false, message: `A standard cost item named "${input.name}" already exists.` };
 	}

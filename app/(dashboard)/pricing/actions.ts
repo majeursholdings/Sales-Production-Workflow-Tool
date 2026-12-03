@@ -1,5 +1,6 @@
 "use server";
 
+import { exactIMatch } from "@/lib/likePattern";
 import dayjs from "dayjs";
 import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
@@ -134,8 +135,8 @@ export async function saveCategoryMarkupsAction(
 		}
 
 		const summary = `${current.name} markup ${oldMarkup}% → ${nextMarkup}%`;
-		const [{ data: historyRow, error: historyError }, { error: auditError }] = await Promise.all(
-			[
+		const [{ data: historyRow, error: historyError }, { error: auditError }] =
+			await Promise.all([
 				supabase
 					.from("pricing_history")
 					.insert({
@@ -153,8 +154,7 @@ export async function saveCategoryMarkupsAction(
 					old_values: { markup_percent: oldMarkup },
 					new_values: { markup_percent: nextMarkup },
 				}),
-			],
-		);
+			]);
 		if (historyError) {
 			console.error("Failed to write pricing history:", historyError.message);
 		}
@@ -195,11 +195,11 @@ export async function saveMarkupCategoryAction(
 	let duplicateQuery = supabase
 		.from("markup_categories")
 		.select("id")
-		.ilike("name", input.name);
+		.filter("name", "imatch", exactIMatch(input.name));
 	if (input.id) {
 		duplicateQuery = duplicateQuery.neq("id", input.id);
 	}
-	const { data: duplicate } = await duplicateQuery.maybeSingle();
+	const { data: duplicate } = await duplicateQuery.limit(1).maybeSingle();
 	if (duplicate) {
 		return { ok: false, message: `A category named "${input.name}" already exists.` };
 	}
@@ -207,7 +207,9 @@ export async function saveMarkupCategoryAction(
 	if (input.id) {
 		const { data: before, error: readError } = await supabase
 			.from("markup_categories")
-			.select("id, name, furniture_types_count, markup_percent, ceiling_percent, example_cost")
+			.select(
+				"id, name, furniture_types_count, markup_percent, ceiling_percent, example_cost",
+			)
 			.eq("id", input.id)
 			.maybeSingle();
 
@@ -223,7 +225,9 @@ export async function saveMarkupCategoryAction(
 				example_cost: exampleCost,
 			})
 			.eq("id", input.id)
-			.select("id, name, furniture_types_count, markup_percent, ceiling_percent, example_cost")
+			.select(
+				"id, name, furniture_types_count, markup_percent, ceiling_percent, example_cost",
+			)
 			.single();
 
 		if (error || !data) {
@@ -247,8 +251,8 @@ export async function saveMarkupCategoryAction(
 				? `${input.name}: ${parts.join(", ")}`
 				: `${input.name} example cost updated`;
 
-		const [{ data: historyRow, error: historyError }, { error: auditError }] = await Promise.all(
-			[
+		const [{ data: historyRow, error: historyError }, { error: auditError }] =
+			await Promise.all([
 				supabase
 					.from("pricing_history")
 					.insert({
@@ -276,8 +280,7 @@ export async function saveMarkupCategoryAction(
 						example_cost: exampleCost,
 					},
 				}),
-			],
-		);
+			]);
 		if (historyError) {
 			console.error("Failed to write pricing history:", historyError.message);
 		}

@@ -18,8 +18,7 @@ import { createAdminClient } from "@/utils/supabase/admin";
 export const INVITE_HOURS = 48;
 
 export type SendInviteResult =
-	| { ok: true; expiresAt: string }
-	| { ok: false; message: string; expiresAt?: string };
+	{ ok: true; expiresAt: string } | { ok: false; message: string; expiresAt?: string };
 
 /**
  * Issues a fresh invite link (replacing any earlier one) and emails it.
@@ -85,6 +84,24 @@ export async function inviteOwner(token: string): Promise<{ userId: string } | n
 		.maybeSingle();
 	if (!data || !dayjs(data.expires_at).isAfter(dayjs())) return null;
 	return { userId: data.user_id };
+}
+
+/**
+ * Uses up an invite link: swaps its stored hash for a random one, atomically, so
+ * the emailed link works once (a forwarded or leaked copy can't sign in again,
+ * and two clicks at once can't both pass). The pending row stays, so the person
+ * is still asked to set a password; a resend issues a new link. True if this
+ * call was the one that used it.
+ */
+export async function consumeInvite(token: string, userId: string): Promise<boolean> {
+	const { data, error } = await createAdminClient()
+		.from("pending_invites")
+		.update({ token_hash: tokenHash(randomBytes(32).toString("base64url")) })
+		.eq("token_hash", tokenHash(token))
+		.eq("user_id", userId)
+		.gt("expires_at", new Date().toISOString())
+		.select("user_id");
+	return !error && (data?.length ?? 0) === 1;
 }
 
 /** Pending invite expiry for this person, or null if they already set a password. */

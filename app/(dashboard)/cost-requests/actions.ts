@@ -11,6 +11,7 @@ import {
 } from "@/lib/costRequests";
 import { formatNaira } from "@/lib/currency";
 import { getCostRequest } from "@/lib/data/costRequests";
+import { getFurnitureCosting } from "@/lib/data/furnitureTypes";
 import { getInventory } from "@/lib/data/procurement";
 import { PART_CATEGORIES, suggestSku } from "@/lib/inventory";
 import { notifyUser } from "@/lib/notifications";
@@ -143,6 +144,69 @@ const requestSchema = z.object({
 
 export type NewCostRequest = z.input<typeof requestSchema>;
 
+type RequestPart = z.infer<typeof partSchema>;
+
+/**
+ * Prices a request from the database, not from what the browser sent: inventory
+ * parts and substitutes at their current unit cost, labour, machine and overhead
+ * rows at today's rates, parts that aren't in inventory at 0 (procurement prices
+ * them), and the markup from its category. The same sources the parts agent uses.
+ */
+async function priceFromDatabase(
+	parts: RequestPart[],
+	markupCategory: string,
+): Promise<
+	{ ok: true; parts: RequestPart[]; markupPercent: number } | { ok: false; message: string }
+> {
+	const { categories, inventory, rates } = await getFurnitureCosting();
+	const costBySku = new Map(inventory.map((p) => [p.sku.toLowerCase(), p.unitCost]));
+	const rateIn = (table: Record<string, number>, name: string) => {
+		const key = Object.keys(table).find((k) => k.toLowerCase() === name.toLowerCase());
+		return key === undefined ? undefined : table[key];
+	};
+	const STALE = "Prices have changed since this design was costed. Run the agent again.";
+
+	const priced: RequestPart[] = [];
+	for (const part of parts) {
+		let unitCost: number | undefined;
+		if (part.sku) {
+			unitCost = costBySku.get(part.sku.toLowerCase());
+		} else if (part.kind === "missing") {
+			unitCost = 0;
+		} else if (part.use === "Labour") {
+			unitCost = rateIn(rates.labourRates, part.name);
+		} else if (part.use === "Machine") {
+			unitCost = rateIn(rates.machineRates, part.name);
+		} else if (part.use === "Overhead") {
+			unitCost = rates.overheadPerLabourHour;
+		}
+		if (unitCost === undefined) return { ok: false, message: `${part.name}: ${STALE}` };
+
+		const substitutes: RequestPart["substitutes"] = [];
+		for (const sub of part.substitutes) {
+			const subCost = costBySku.get(sub.sku.toLowerCase());
+			if (subCost === undefined) return { ok: false, message: `${sub.name}: ${STALE}` };
+			substitutes.push({ ...sub, unitCost: subCost });
+		}
+		priced.push({ ...part, unitCost, substitutes });
+	}
+
+	let markupPercent = 0;
+	if (markupCategory) {
+		const category = categories.find(
+			(c) => c.name.toLowerCase() === markupCategory.toLowerCase(),
+		);
+		if (!category) {
+			return {
+				ok: false,
+				message: `The markup category "${markupCategory}" no longer exists.`,
+			};
+		}
+		markupPercent = Math.round(category.markup * 1000) / 10;
+	}
+	return { ok: true, parts: priced, markupPercent };
+}
+
 /** Sends a custom design's parts list to procurement. Returns the new request's number, e.g. CR-0001. */
 export async function createCostRequestAction(
 	raw: NewCostRequest,
@@ -151,7 +215,9 @@ export async function createCostRequestAction(
 	if (!actor) return fail("You don't have permission to raise cost requests.");
 	const parsed = requestSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid cost request.");
-	const r = parsed.data;
+	const priced = await priceFromDatabase(parsed.data.parts, parsed.data.markupCategory);
+	if (!priced.ok) return fail(priced.message);
+	const r = { ...parsed.data, parts: priced.parts, markupPercent: priced.markupPercent };
 
 	const supabase = await createClient();
 	const { data, error } = await supabase.rpc("create_cost_request", {
@@ -202,7 +268,13 @@ export async function createCostRequestAction(
 
 	await Promise.all([
 		r.agentRunId
-			? supabase.from("ai_agent_runs").update({ cost_request_id: id }).eq("id", r.agentRunId)
+			? supabase
+					.from("ai_agent_runs")
+					.update({ cost_request_id: id })
+					.eq("id", r.agentRunId)
+					// Only the requester's own run, and only once
+					.eq("actor_id", actor.id)
+					.is("cost_request_id", null)
 			: null,
 		supabase.from("audit_logs").insert({
 			actor_id: actor.id,

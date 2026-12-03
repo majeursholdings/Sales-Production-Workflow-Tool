@@ -14,8 +14,13 @@ export type SessionState = {
 	/** The session still owes its second step. */
 	owed: boolean;
 	hasApp: boolean;
-	/** Email codes are turned on in settings. */
+	/**
+	 * Email codes apply to this person: turned on in settings, or required by
+	 * company policy because they have no other method.
+	 */
 	hasEmail: boolean;
+	/** Email codes apply only because company policy requires a second step. */
+	emailRequiredByPolicy: boolean;
 	/** This browser is trusted to skip the second step. */
 	trustedDevice: boolean;
 	/** True when the database RPC returned consolidated profile & role fields. */
@@ -38,6 +43,7 @@ type RawState = {
 	needsPassword?: boolean;
 	hasApp?: boolean;
 	twoStepEmail?: boolean;
+	requireTwoStep?: boolean;
 	emailPassed?: boolean;
 	trustedDevice?: boolean;
 	fullName?: string | null;
@@ -56,6 +62,7 @@ type RawState = {
  * - Authenticator app set up: passed when the session is AAL2, or (if email
  *   codes are also on) when the session passed an email code.
  * - Email codes only: passed when the session passed an email code.
+ * - No method, but the company requires two-step: treated as email codes.
  * - Trusted device: skips the second step for 30 days.
  *
  * Throws when the check can't be made, so callers fail closed.
@@ -78,7 +85,11 @@ export async function sessionState(
 	const raw = (data ?? {}) as RawState;
 
 	const hasApp = raw.hasApp === true;
-	const hasEmail = raw.twoStepEmail === true;
+	// "Require two-step verification": someone with no method set up still owes
+	// a second step, and email is the one method everyone already has.
+	const emailRequiredByPolicy =
+		raw.requireTwoStep === true && !hasApp && raw.twoStepEmail !== true;
+	const hasEmail = raw.twoStepEmail === true || emailRequiredByPolicy;
 	const trustedDevice = raw.trustedDevice === true;
 	const passed = (hasApp && aal === "aal2") || (hasEmail && raw.emailPassed === true);
 
@@ -91,6 +102,7 @@ export async function sessionState(
 		owed: (hasApp || hasEmail) && !passed && !trustedDevice,
 		hasApp,
 		hasEmail,
+		emailRequiredByPolicy,
 		trustedDevice,
 		hasProfileFields: "role" in raw,
 		profile: {

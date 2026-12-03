@@ -88,8 +88,13 @@ export async function canSendTo(email: string, purpose: EmailPurpose): Promise<b
 		p_purpose: purpose,
 		p_seconds: WAIT_SECONDS[purpose],
 	});
-	// If the check itself fails, don't block the email
-	return error ? true : data === true;
+	// If the check itself fails, don't send: otherwise a database hiccup would
+	// lift the limit. The person sees "wait a minute" and tries again.
+	if (error) {
+		console.error("claim_email_send failed", error.message);
+		return false;
+	}
+	return data === true;
 }
 
 export const TOO_SOON = "An email went out a moment ago. Wait a minute, then try again.";

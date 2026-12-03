@@ -1,3 +1,4 @@
+import { exactIMatch } from "@/lib/likePattern";
 import dayjs from "dayjs";
 import { sendInvite } from "@/lib/invites";
 import { joinName } from "@/lib/names";
@@ -35,8 +36,7 @@ export async function writeUserAuditLog(params: {
 }
 
 export type ProvisionAccountResult =
-	| { ok: true; member: TeamMember; warning?: string }
-	| { ok: false; message: string };
+	{ ok: true; member: TeamMember; warning?: string } | { ok: false; message: string };
 
 /**
  * Creates a passwordless Supabase Auth account, upserts profiles & user_roles,
@@ -214,12 +214,14 @@ export async function getLinkedAccountSummary(userId: string): Promise<{
 export async function findUnlinkedProfileByEmail(email: string): Promise<string | null> {
 	if (!hasAdminClient()) return null;
 	const admin = createAdminClient();
-	const { data: profile } = await admin
+	const { data: matches, error } = await admin
 		.from("profiles")
 		.select("id")
-		.ilike("email", email.trim())
-		.maybeSingle();
-	if (!profile?.id) return null;
+		.filter("email", "imatch", exactIMatch(email.trim()))
+		.limit(2);
+	// No match, a failed lookup, or more than one account: don't link anything.
+	if (error || matches?.length !== 1) return null;
+	const profile = matches[0];
 
 	const { data: alreadyLinked } = await admin
 		.from("staff_members")

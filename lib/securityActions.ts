@@ -5,7 +5,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { currentSession } from "@/lib/currentSession";
 import { getSignInPolicy } from "@/lib/data/companySettings";
-import { clearWrongPasswords, lockMessage, recordWrongPassword } from "@/lib/loginLock";
+import {
+	beginPasswordAttempt,
+	clearWrongPasswords,
+	endPasswordAttempt,
+	recordWrongPassword,
+} from "@/lib/loginLock";
 import { passwordProblem } from "@/lib/passwordRules";
 import { forgetTrustedDevices } from "@/lib/trustedDevices";
 import { createAdminClient } from "@/utils/supabase/admin";
@@ -61,7 +66,7 @@ export async function changePassword(input: {
 	}
 	const admin = createAdminClient();
 
-	const locked = await lockMessage(email);
+	const locked = await beginPasswordAttempt(email);
 	if (locked) return { ok: false, message: locked };
 
 	// Check the current password on a separate client so this session isn't replaced.
@@ -79,9 +84,11 @@ export async function changePassword(input: {
 				message: next.startsWith("Too many") ? next : "Your current password isn't right.",
 			};
 		}
+		await endPasswordAttempt(email);
 		return { ok: false, message: "Couldn't check your current password. Try again." };
 	}
 	await checker.auth.signOut({ scope: "local" });
+	await endPasswordAttempt(email);
 
 	// Through the person's own session: Supabase keeps this session and ends the
 	// others. (The admin API would sign this device out too.)

@@ -1,6 +1,6 @@
 "use server";
 
-import dayjs from "dayjs";
+import { lagosToday } from "@/lib/lagosTime";
 import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { NIGERIAN_PHONE_MESSAGE, isPhoneNumber } from "@/components/forms/form.validators";
@@ -26,6 +26,17 @@ const NO_ACCESS = "Only the MD or GM can change company settings.";
 const LOGO_BUCKET = "company-assets";
 /** Server actions take up to 1MB, so the logo has to fit under that with the other fields. */
 const LOGO_MAX_BYTES = 900 * 1024;
+
+/**
+ * The logo bucket is public, so an SVG is opened as a page from its URL. Refuse
+ * any that could run code there: scripts, event handlers, javascript: links,
+ * embedded HTML or external references.
+ */
+function hasActiveSvgContent(svg: string): boolean {
+	return /<script|<foreignObject|<iframe|<embed|<object|\son[a-z]+\s*=|javascript:|<!ENTITY|xlink:href\s*=\s*(?!["']?#)|\shref\s*=\s*(?!["']?#)/i.test(
+		svg,
+	);
+}
 const LOGO_TYPES: Record<string, string> = {
 	"image/png": "png",
 	"image/svg+xml": "svg",
@@ -223,6 +234,11 @@ export async function saveCompanyDetailsAction(
 		const ext = LOGO_TYPES[file.type];
 		if (!ext) return fail("The logo must be a PNG, SVG, JPEG or WebP image.");
 		if (file.size > LOGO_MAX_BYTES) return fail("The logo must be smaller than 900 KB.");
+		if (ext === "svg" && hasActiveSvgContent(await file.text())) {
+			return fail(
+				"This SVG contains scripts or links. Export it again as a plain image, or use a PNG.",
+			);
+		}
 		uploadedPath = `logo/${Date.now()}-${crypto.randomUUID()}.${ext}`;
 		const { error: uploadError } = await supabase.storage
 			.from(LOGO_BUCKET)
@@ -281,6 +297,11 @@ export async function saveCompanyLogoAction(
 		const ext = LOGO_TYPES[file.type];
 		if (!ext) return fail("The logo must be a PNG, SVG, JPEG or WebP image.");
 		if (file.size > LOGO_MAX_BYTES) return fail("The logo must be smaller than 900 KB.");
+		if (ext === "svg" && hasActiveSvgContent(await file.text())) {
+			return fail(
+				"This SVG contains scripts or links. Export it again as a plain image, or use a PNG.",
+			);
+		}
 		uploadedPath = `logo/${Date.now()}-${crypto.randomUUID()}.${ext}`;
 		const { error: uploadError } = await supabase.storage
 			.from(LOGO_BUCKET)
@@ -346,7 +367,7 @@ export async function saveSignInPolicyAction(
 	const patch: Row = {
 		require_two_step: v.requireTwoStep,
 		idle_hours: v.idleHours,
-		...(turningOn ? { two_step_from: dayjs().format("YYYY-MM-DD") } : {}),
+		...(turningOn ? { two_step_from: lagosToday() } : {}),
 	};
 
 	const res = await updateSingleton(supabase, "company_settings", patch, actor);

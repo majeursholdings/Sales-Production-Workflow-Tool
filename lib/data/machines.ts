@@ -1,4 +1,5 @@
 import dayjs from "dayjs";
+import { inLagos, lagosNow, lagosToday } from "@/lib/lagosTime";
 import {
 	iconFor,
 	sortHistory,
@@ -57,14 +58,14 @@ type Usage = {
 };
 
 function whenLabel(date: string, createdAt: string) {
-	const today = dayjs().format("YYYY-MM-DD");
+	const today = lagosToday();
 	if (date === today) {
 		// Logged the same day it was worked: the time it was logged says when
-		return dayjs(createdAt).format("YYYY-MM-DD") === today
-			? `Today, ${dayjs(createdAt).format("HH:mm")}`
+		return inLagos(createdAt).format("YYYY-MM-DD") === today
+			? `Today, ${inLagos(createdAt).format("HH:mm")}`
 			: "Today";
 	}
-	if (date === dayjs().subtract(1, "day").format("YYYY-MM-DD")) return "Yesterday";
+	if (date === lagosNow().subtract(1, "day").format("YYYY-MM-DD")) return "Yesterday";
 	return dayjs(date).format("D MMM YYYY");
 }
 
@@ -89,7 +90,7 @@ async function loadUsage(machineId?: string): Promise<Map<string, Usage>> {
 	const { data, error } = await query;
 	if (error) throw new Error(`Failed to load machine usage: ${error.message}`);
 
-	const month = dayjs().format("YYYY-MM");
+	const month = lagosNow().format("YYYY-MM");
 	const usage = new Map<string, Usage>();
 	for (const row of (data ?? []) as unknown as UsageRow[]) {
 		const entry = row.job_card_time_entries;

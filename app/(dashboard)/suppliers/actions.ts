@@ -1,6 +1,6 @@
 "use server";
 
-import dayjs from "dayjs";
+import { lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -10,6 +10,7 @@ import {
 	addressLine,
 	cleanAddress,
 	countryName,
+	isCountry,
 	type PostalAddress,
 } from "@/lib/address";
 import { postalAddressSchema } from "@/lib/address/schema";
@@ -69,7 +70,9 @@ const areaOf = (a: PostalAddress) =>
 	countryName(a.country);
 
 function revalidateProcurement(id?: string) {
-	revalidatePath("/suppliers");
+	// The layout covers every supplier page, so bulk changes (import, preferred
+	// supplier cleared) refresh the detail pages too.
+	revalidatePath("/suppliers", "layout");
 	if (id) revalidatePath(`/suppliers/${id}`);
 	revalidatePath("/inventory");
 	revalidatePath("/purchase-orders", "layout");
@@ -206,7 +209,9 @@ export type SupplierImportInput = z.input<typeof importSuppliersSchema>;
 /** Imports suppliers from a CSV: updates matching active businesses and adds new ones. */
 export async function importSuppliersAction(
 	raw: SupplierImportInput,
-): Promise<ActionResult<{ created: number; updated: number; skipped: number; bankChanges: number }>> {
+): Promise<
+	ActionResult<{ created: number; updated: number; skipped: number; bankChanges: number }>
+> {
 	const actor = await userWith("materials.edit");
 	if (!actor) return fail(NO_ACCESS);
 
@@ -246,7 +251,9 @@ export async function importSuppliersAction(
 
 	for (const row of deduped) {
 		const hasStructuredAddress = Boolean(row.street || row.city || row.state || row.area);
-		const country = row.country.length === 2 ? row.country.toUpperCase() : DEFAULT_COUNTRY;
+		// Unknown or blank codes fall back to Nigeria, like the address form
+		const code = row.country.toUpperCase();
+		const country = isCountry(code) ? code : DEFAULT_COUNTRY;
 		const addressParts: PostalAddress | null = hasStructuredAddress
 			? cleanAddress({
 					...EMPTY_ADDRESS,
@@ -300,7 +307,11 @@ export async function importSuppliersAction(
 				.from("suppliers")
 				.update(patch)
 				.eq("id", match.id);
-			if (upError) return fail(`Failed on ${row.business}: ${upError.message}`);
+			if (upError) {
+				// Rows before this one were saved: show them.
+				if (created + updated > 0) revalidateProcurement();
+				return fail(`Failed on ${row.business}: ${upError.message}`);
+			}
 			updated++;
 
 			if (bankChanged) {
@@ -357,7 +368,11 @@ export async function importSuppliersAction(
 				notes: row.notes,
 				created_by: actor.id,
 			});
-			if (insError) return fail(`Failed on ${row.business}: ${insError.message}`);
+			if (insError) {
+				// Rows before this one were saved: show them.
+				if (created + updated > 0) revalidateProcurement();
+				return fail(`Failed on ${row.business}: ${insError.message}`);
+			}
 			created++;
 
 			await supabase.from("audit_logs").insert({
@@ -443,9 +458,10 @@ export async function updateSupplierAction(
 	if (error) return fail(error.message);
 
 	const bankChanged =
-		before.bank_name !== parsed.data.bankDetails.bank ||
-		before.account_number !== parsed.data.bankDetails.accountNumber ||
-		before.account_name !== parsed.data.bankDetails.accountName;
+		// Missing values count as blank, so saving untouched details isn't a "change"
+		(before.bank_name ?? "") !== parsed.data.bankDetails.bank ||
+		(before.account_number ?? "") !== parsed.data.bankDetails.accountNumber ||
+		(before.account_name ?? "") !== parsed.data.bankDetails.accountName;
 
 	await Promise.all([
 		supabase.from("audit_logs").insert({
@@ -697,7 +713,7 @@ export async function rateSupplierMaterialAction(
 			reliability: d.ratings.reliability,
 			availability: d.ratings.availability,
 			rating_note: d.ratingNote,
-			rated_on: dayjs().format("YYYY-MM-DD"),
+			rated_on: lagosToday(),
 			rated_by: actor.name,
 		},
 		{ onConflict: "supplier_id,sku" },

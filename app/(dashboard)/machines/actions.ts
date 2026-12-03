@@ -1,6 +1,7 @@
 "use server";
 
-import dayjs from "dayjs";
+import { exactIMatch } from "@/lib/likePattern";
+import { lagosNow, lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -51,10 +52,7 @@ const updateSchema = detailsSchema.extend({
 
 const maintenanceSchema = z.object({
 	type: z.enum(MAINTENANCE_TYPES),
-	date: isoDate.refine(
-		(d) => !dayjs(d).isAfter(dayjs(), "day"),
-		"Maintenance date cannot be in the future.",
-	),
+	date: isoDate.refine((d) => d <= lagosToday(), "Maintenance date cannot be in the future."),
 	doneBy: z.string().trim().min(1, "Say who did it").max(120),
 	cost: z.number().nonnegative("Cost can't be below ₦0").max(MAX_MONEY),
 	notes: z.string().trim().max(2000).default(""),
@@ -91,10 +89,7 @@ async function notifyRoles(
 ) {
 	if (!hasAdminClient() || roles.length === 0) return;
 	const admin = createAdminClient();
-	const { data: roleRows } = await admin
-		.from("user_roles")
-		.select("user_id")
-		.in("role", roles);
+	const { data: roleRows } = await admin.from("user_roles").select("user_id").in("role", roles);
 	const ids = [...new Set((roleRows ?? []).map((r) => r.user_id as string))].filter(
 		(uid) => uid !== excludeUserId,
 	);
@@ -159,7 +154,7 @@ export async function createMachineAction(
 		notes: d.notes,
 		photo_url: d.photoUrl,
 		condition: "working",
-		next_service: dayjs().add(d.serviceEveryMonths, "month").format("YYYY-MM-DD"),
+		next_service: lagosNow().add(d.serviceEveryMonths, "month").format("YYYY-MM-DD"),
 		created_by: actor.id,
 	});
 	if (error) {
@@ -206,7 +201,8 @@ export async function updateMachineAction(
 			.select("id, name")
 			.eq("is_archived", false)
 			.neq("id", id)
-			.ilike("serial_number", d.serialNumber)
+			.filter("serial_number", "imatch", exactIMatch(d.serialNumber))
+			.limit(1)
 			.maybeSingle(),
 	]);
 	if (readError) return fail(readError.message);
@@ -222,7 +218,7 @@ export async function updateMachineAction(
 		d.condition === "out_of_service"
 			? null
 			: (before.next_service ??
-				dayjs().add(d.serviceEveryMonths, "month").format("YYYY-MM-DD"));
+				lagosNow().add(d.serviceEveryMonths, "month").format("YYYY-MM-DD"));
 
 	const { error } = await supabase
 		.from("machines")
@@ -341,7 +337,8 @@ export async function restoreMachineAction(id: string): Promise<ActionResult> {
 			.from("machines")
 			.select("name")
 			.eq("is_archived", false)
-			.ilike("serial_number", target.serial_number as string)
+			.filter("serial_number", "imatch", exactIMatch(target.serial_number as string))
+			.limit(1)
 			.maybeSingle();
 		if (conflict) {
 			return fail(
@@ -350,10 +347,7 @@ export async function restoreMachineAction(id: string): Promise<ActionResult> {
 		}
 	}
 
-	const { error } = await supabase
-		.from("machines")
-		.update({ is_archived: false })
-		.eq("id", id);
+	const { error } = await supabase.from("machines").update({ is_archived: false }).eq("id", id);
 	if (error) return fail(error.message);
 
 	await supabase.from("audit_logs").insert({
@@ -409,7 +403,13 @@ export async function logMaintenanceAction(
 		.from("machines")
 		.update({
 			condition: working ? "working" : "out_of_service",
-			next_service: working ? (d.nextService ?? null) : null,
+			// Out of service: no next service. Working: a new date if one was given,
+			// otherwise the existing one stays.
+			...(!working
+				? { next_service: null }
+				: d.nextService
+					? { next_service: d.nextService }
+					: {}),
 		})
 		.eq("id", machineId);
 	if (updateError) return fail(updateError.message);

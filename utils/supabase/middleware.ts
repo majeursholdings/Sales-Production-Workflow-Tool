@@ -111,8 +111,12 @@ export async function updateSession(request: NextRequest) {
 
 	// Server Components can't clear cookies, so when they send someone to /login
 	// for a reason that ends the session (no role, deactivated), sign out here.
+	// Only for the app's own redirects or a typed address: a link or image on
+	// another site can't sign people out (Sec-Fetch-Site survives redirects).
 	const loginError = request.nextUrl.searchParams.get("error");
-	if (pathname === "/login" && loginError && SIGN_OUT_ERRORS.has(loginError)) {
+	const fetchSite = request.headers.get("sec-fetch-site");
+	const fromThisApp = fetchSite === null || fetchSite === "same-origin" || fetchSite === "none";
+	if (pathname === "/login" && loginError && SIGN_OUT_ERRORS.has(loginError) && fromThisApp) {
 		await supabase.auth.signOut({ scope: "local" });
 		return clearAuthCookies(request, supabaseResponse);
 	}

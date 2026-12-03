@@ -13,6 +13,7 @@ import {
 	trustedDeviceCookieOptions,
 } from "@/lib/sessionPolicy";
 import { tokenHash } from "@/lib/trustedDevices";
+import { claimCodeAttempt, clearCodeAttempts } from "@/lib/twoStepAttempts";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { createThrowawayClient, requestInfo } from "@/utils/supabase/server";
 
@@ -23,13 +24,20 @@ const codeSchema = z
 	.trim()
 	.regex(/^\d{6}$/, "Enter the 6-digit code.");
 
-/** Checks an emailed code, then ends the throwaway session the check created. */
-async function codeIsValid(email: string, code: string) {
+/**
+ * Checks an emailed code (counted against the person's attempt limit), then
+ * ends the throwaway session the check created. Returns an error message, or
+ * null when the code is right.
+ */
+async function checkEmailCode(userId: string, email: string, code: string) {
+	const limited = await claimCodeAttempt(userId);
+	if (limited) return limited;
 	const client = await createThrowawayClient();
 	const { data, error } = await client.auth.verifyOtp({ email, token: code, type: "email" });
-	if (error || !data.session) return false;
+	if (error || !data.session) return "That code is invalid or expired. Send a new one.";
 	await client.auth.signOut({ scope: "local" });
-	return true;
+	await clearCodeAttempts(userId);
+	return null;
 }
 
 /** Records that this session passed an email code. */
@@ -83,12 +91,19 @@ export async function verifyEmailCode(
 			message: "Email codes aren't turned on for your account. Use your authenticator app.",
 		};
 	}
-	if (!(await codeIsValid(session.email, parsed.data))) {
-		return { ok: false, message: "That code is invalid or expired. Send a new one." };
-	}
+	const wrong = await checkEmailCode(session.user.id, session.email, parsed.data);
+	if (wrong) return { ok: false, message: wrong };
 
 	const error = await recordPass(session.user.id, session.sessionId);
 	if (error) return { ok: false, message: "Couldn't finish signing in. Try again." };
+	if (session.emailRequiredByPolicy) {
+		// Company policy made email codes this person's method: turn them on so
+		// Settings › Security shows it.
+		await createAdminClient()
+			.from("profiles")
+			.update({ two_step_email: true })
+			.eq("id", session.user.id);
+	}
 	await afterSecondStep(session.user.id, trustDevice);
 	return { ok: true };
 }
@@ -108,6 +123,9 @@ export async function verifyAppCode(rawCode: string, trustDevice = false): Promi
 		return { ok: false, message: "No authenticator app is set up for this account." };
 	}
 
+	const limited = await claimCodeAttempt(session.user.id);
+	if (limited) return { ok: false, message: limited };
+
 	// Raises this session to AAL2; the new tokens are written to the cookies.
 	const { error } = await session.supabase.auth.mfa.challengeAndVerify({
 		factorId: totpFactor.id,
@@ -116,6 +134,7 @@ export async function verifyAppCode(rawCode: string, trustDevice = false): Promi
 	if (error) {
 		return { ok: false, message: "That code didn't work. Check your app and try again." };
 	}
+	await clearCodeAttempts(session.user.id);
 
 	await afterSecondStep(session.user.id, trustDevice);
 	return { ok: true };
@@ -131,9 +150,8 @@ export async function enableEmailTwoStep(rawCode: string): Promise<TwoStepResult
 	if (session.owed) {
 		return { ok: false, message: "Finish signing in with your current method first." };
 	}
-	if (!(await codeIsValid(session.email, parsed.data))) {
-		return { ok: false, message: "That code is invalid or expired. Send a new one." };
-	}
+	const wrong = await checkEmailCode(session.user.id, session.email, parsed.data);
+	if (wrong) return { ok: false, message: wrong };
 
 	const admin = createAdminClient();
 	const { error } = await admin

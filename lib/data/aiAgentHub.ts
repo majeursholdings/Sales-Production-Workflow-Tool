@@ -1,6 +1,13 @@
 import dayjs from "dayjs";
+import { lagosToday } from "@/lib/aiAgentLimit";
 import { isAiProvider } from "@/lib/aiProviders";
-import type { AgentAsset, AgentHubData, AgentRunRecord, LinkedCostRequest } from "@/lib/aiAgentHub";
+import type {
+	AgentAsset,
+	AgentHubData,
+	AgentRunRecord,
+	AgentRunRequest,
+	LinkedCostRequest,
+} from "@/lib/aiAgentHub";
 import type { DesignResult } from "@/lib/customDesign";
 import { getAiSettingsView } from "@/lib/data/aiSettings";
 import { getCompanyConfig } from "@/lib/data/companySettings";
@@ -80,35 +87,43 @@ const toNum = (v: Num | null | undefined): number | null => {
 export async function getAiAgentHubData(): Promise<AgentHubData> {
 	const admin = createAdminClient();
 
-	const [runsRes, requestsRes, storageRes, settings, company] = await Promise.all([
-		admin
-			.from("ai_agent_runs")
-			.select(
-				`id, created_at, actor_id, actor_name, provider, model, temperature, max_output_tokens,
+	const [runsRes, requestsRes, storageRes, settings, company, runRequestsRes] = await Promise.all(
+		[
+			admin
+				.from("ai_agent_runs")
+				.select(
+					`id, created_at, actor_id, actor_name, provider, model, temperature, max_output_tokens,
 				threshold_used, status, error_code, error_message, duration_ms, input_tokens,
 				output_tokens, total_tokens, scope, target_id, target_name, description, size,
 				quantity, images, photo_count, title, category, parts_count, material_parts_count,
 				matched_parts_count, missing_parts_count, low_confidence_count, avg_confidence,
 				ready_for_quote, estimated_cost, estimated_price, result, cost_request_id`,
-			)
-			.order("created_at", { ascending: false })
-			.limit(500),
-		admin
-			.from("cost_requests")
-			.select(
-				`id, title, status, quote_number, client_name, approved_cost, resolved_at,
+				)
+				.order("created_at", { ascending: false })
+				.limit(500),
+			admin
+				.from("cost_requests")
+				.select(
+					`id, title, status, quote_number, client_name, approved_cost, resolved_at,
 				cost_request_images(src, alt),
 				cost_request_parts(resolution, add_to_inventory)`,
-			)
-			.order("requested_at", { ascending: false })
-			.limit(500),
-		admin.storage.from(PROJECT_MEDIA_BUCKET).list("cost-requests", {
-			limit: 1000,
-			sortBy: { column: "created_at", order: "desc" },
-		}),
-		getAiSettingsView(),
-		getCompanyConfig(),
-	]);
+				)
+				.order("requested_at", { ascending: false })
+				.limit(500),
+			admin.storage.from(PROJECT_MEDIA_BUCKET).list("cost-requests", {
+				limit: 1000,
+				sortBy: { column: "created_at", order: "desc" },
+			}),
+			getAiSettingsView(),
+			getCompanyConfig(),
+			admin
+				.from("ai_agent_run_requests")
+				.select("id, user_name, day, extra_runs, note, requested_at")
+				.eq("status", "pending")
+				.order("requested_at", { ascending: false })
+				.limit(50),
+		],
+	);
 
 	if (runsRes.error) {
 		throw new Error(`Couldn't load AI agent runs: ${runsRes.error.message}`);
@@ -116,6 +131,18 @@ export async function getAiAgentHubData(): Promise<AgentHubData> {
 	if (requestsRes.error) {
 		throw new Error(`Couldn't load linked cost requests: ${requestsRes.error.message}`);
 	}
+	if (runRequestsRes.error) {
+		console.error("Couldn't load AI agent run requests:", runRequestsRes.error.message);
+	}
+	const runRequests: AgentRunRequest[] = (runRequestsRes.data ?? []).map((r) => ({
+		id: r.id as string,
+		userName: r.user_name as string,
+		day: r.day as string,
+		extraRuns: Number(r.extra_runs),
+		note: r.note as string,
+		requestedAt: r.requested_at as string,
+	}));
+
 	if (storageRes.error) {
 		console.error("Couldn't list cost-request storage assets:", storageRes.error.message);
 	}
@@ -343,6 +370,8 @@ export async function getAiAgentHubData(): Promise<AgentHubData> {
 
 	return {
 		runs,
+		runRequests,
+		today: lagosToday(),
 		assets,
 		settings,
 		rules: company.agent,

@@ -1,6 +1,6 @@
 "use server";
 
-import dayjs from "dayjs";
+import { lagosNow, lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -12,7 +12,6 @@ import { getProfileSettings } from "@/lib/profileSettings";
 import {
 	deliverToOptions,
 	money,
-	needsApproval,
 	poDate,
 	poNumber,
 	unitQty,
@@ -26,9 +25,7 @@ const NO_ACCESS = "You don't have permission to change purchase orders.";
 const MAX_MONEY = 1_000_000_000_000;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-const isoDate = z
-	.string()
-	.regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a valid date.");
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a valid date.");
 
 const lineSchema = z.object({
 	sku: z.string().trim().min(1),
@@ -40,7 +37,10 @@ const lineSchema = z.object({
 
 const orderSchema = z.object({
 	supplierId: z.string().trim().min(1, "Pick a supplier"),
-	lines: z.array(lineSchema).min(1, "Add at least one part").max(200, "Too many lines on one order"),
+	lines: z
+		.array(lineSchema)
+		.min(1, "Add at least one part")
+		.max(200, "Too many lines on one order"),
 	/** Save as a draft, or send now (goes to approval when over the limit). */
 	send: z.boolean(),
 	/** When sending directly to the supplier, also email them (CCing Accounting). */
@@ -54,7 +54,10 @@ const orderSchema = z.object({
 });
 
 const updateDraftSchema = z.object({
-	lines: z.array(lineSchema).min(1, "Add at least one part").max(200, "Too many lines on one order"),
+	lines: z
+		.array(lineSchema)
+		.min(1, "Add at least one part")
+		.max(200, "Too many lines on one order"),
 	expected: isoDate.nullable().default(null),
 	deliverTo: z.string().trim().min(1, "Pick where it goes"),
 	paymentTerms: z.string().trim().min(1, "Pick the payment terms"),
@@ -82,15 +85,10 @@ function revalidateOrders() {
 const totalOf = (lines: { ordered: number; unitCost: number }[]) =>
 	lines.reduce((sum, l) => sum + l.ordered * l.unitCost, 0);
 
-async function activeUsersByRoles(
-	roles: AppRole[],
-): Promise<{ id: string; email: string }[]> {
+async function activeUsersByRoles(roles: AppRole[]): Promise<{ id: string; email: string }[]> {
 	if (!hasAdminClient() || roles.length === 0) return [];
 	const admin = createAdminClient();
-	const { data: roleRows } = await admin
-		.from("user_roles")
-		.select("user_id")
-		.in("role", roles);
+	const { data: roleRows } = await admin.from("user_roles").select("user_id").in("role", roles);
 	const ids = [...new Set((roleRows ?? []).map((r) => r.user_id as string))];
 	if (ids.length === 0) return [];
 	const { data: profiles } = await admin
@@ -234,17 +232,21 @@ export async function createPurchaseOrdersAction(
 	const supplierIds = [...new Set(parsed.data.map((o) => o.supplierId))];
 	const skus = [...new Set(parsed.data.flatMap((o) => o.lines.map((l) => l.sku)))];
 
-	const [{ data: existing, error: readError }, { data: suppliers, error: supError }, { data: parts, error: partError }, settings] =
-		await Promise.all([
-			supabase.from("purchase_orders").select("number"),
-			supabase
-				.from("suppliers")
-				.select("id, business, contact, email")
-				.in("id", supplierIds)
-				.eq("is_active", true),
-			supabase.from("parts").select("sku").in("sku", skus),
-			getCompanyConfig(),
-		]);
+	const [
+		{ data: existing, error: readError },
+		{ data: suppliers, error: supError },
+		{ data: parts, error: partError },
+		settings,
+	] = await Promise.all([
+		supabase.from("purchase_orders").select("number"),
+		supabase
+			.from("suppliers")
+			.select("id, business, contact, email")
+			.in("id", supplierIds)
+			.eq("is_active", true),
+		supabase.from("parts").select("sku").in("sku", skus),
+		getCompanyConfig(),
+	]);
 
 	if (readError) return fail(readError.message);
 	if (supError) return fail(supError.message);
@@ -283,36 +285,43 @@ export async function createPurchaseOrdersAction(
 	const created: CreatedOrder[] = [];
 
 	for (const order of parsed.data) {
-		const number = poNumber(taken, undefined, settings.numbering.purchaseOrder);
-		taken.add(number);
 		const normalizedLines = order.lines.map((l) => ({
 			...l,
 			ordered: round2(l.ordered),
 			unitCost: round2(l.unitCost),
 		}));
 		const total = totalOf(normalizedLines);
-		const status: POStatus = !order.send
-			? "draft"
-			: needsApproval(total, settings.tax.poApprovalLimit)
-				? "approval"
-				: "sent";
 		const deliverTo = order.deliverTo || defaultDeliverTo;
 
-		const { error } = await supabase.from("purchase_orders").insert({
-			number,
-			raised_by: actor.name,
-			raised_by_id: actor.id,
-			supplier_id: order.supplierId,
-			status,
-			expected: order.expected,
-			approval_requested_at: status === "approval" ? new Date().toISOString() : null,
-			job_card: order.jobCard || null,
-			client: order.client || null,
-			deliver_to: deliverTo,
-			payment_terms: order.paymentTerms,
-			note: order.note,
-		});
-		if (error) return fail(error.message);
+		// The next free number; 23505 means someone took it at the same moment, so try the next
+		let number = "";
+		let error: { code?: string; message: string } | null = null;
+		for (let attempt = 0; attempt < 5; attempt++) {
+			number = poNumber(taken, lagosNow(), settings.numbering.purchaseOrder);
+			taken.add(number);
+			({ error } = await supabase.from("purchase_orders").insert({
+				number,
+				raised_by: actor.name,
+				raised_by_id: actor.id,
+				supplier_id: order.supplierId,
+				// Always a draft first; submit_purchase_order sends it once its lines are in
+				status: "draft",
+				expected: order.expected,
+				job_card: order.jobCard || null,
+				client: order.client || null,
+				deliver_to: deliverTo,
+				payment_terms: order.paymentTerms,
+				note: order.note,
+			}));
+			if (error?.code !== "23505") break;
+		}
+		if (error) {
+			return fail(
+				error.code === "23505"
+					? "Couldn't get a free purchase order number. Try again."
+					: error.message,
+			);
+		}
 
 		const { error: linesError } = await supabase.from("purchase_order_lines").insert(
 			normalizedLines.map((l) => ({
@@ -327,6 +336,22 @@ export async function createPurchaseOrdersAction(
 		if (linesError) {
 			await supabase.from("purchase_orders").delete().eq("number", number);
 			return fail(linesError.message);
+		}
+
+		// Sending decides "sent" or "needs approval" in the database, from the saved lines
+		let status: POStatus = "draft";
+		if (order.send) {
+			const { data: submitted, error: submitError } = await supabase.rpc(
+				"submit_purchase_order",
+				{ p_number: number, p_expected: order.expected },
+			);
+			if (submitError) {
+				revalidateOrders();
+				return fail(
+					`${number} was saved as a draft but couldn't be sent: ${submitError.message}`,
+				);
+			}
+			status = (submitted as { status: POStatus }).status;
 		}
 
 		const { error: auditError } = await supabase.from("audit_logs").insert({
@@ -392,7 +417,8 @@ export async function updateDraftPurchaseOrderAction(
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid order details.");
 
 	const skus = parsed.data.lines.map((l) => l.sku);
-	if (new Set(skus).size !== skus.length) return fail("Each part can only appear once on an order.");
+	if (new Set(skus).size !== skus.length)
+		return fail("Each part can only appear once on an order.");
 
 	const supabase = await createClient();
 	const { data: po, error: poError } = await supabase
@@ -509,6 +535,18 @@ export async function sendPurchaseOrderAction(
 	if (!parsedDate.success) return fail("Pick a valid expected delivery date.");
 
 	const supabase = await createClient();
+
+	// Locks the draft, totals its saved lines and picks "sent" or "approval" in one
+	// step, so lines can't change between the check and the send.
+	const { data: submitted, error: submitError } = await supabase.rpc("submit_purchase_order", {
+		p_number: number,
+		p_expected: parsedDate.data,
+	});
+	if (submitError) return fail(submitError.message);
+	const { status, total: rawTotal } = submitted as { status: POStatus; total: number | string };
+	const total = Number(rawTotal);
+
+	// What was sent: the lines are frozen now that the order isn't a draft
 	const { data: po, error: readError } = await supabase
 		.from("purchase_orders")
 		.select(
@@ -516,10 +554,8 @@ export async function sendPurchaseOrderAction(
 		)
 		.eq("number", number)
 		.maybeSingle();
-
 	if (readError) return fail(readError.message);
 	if (!po) return fail("Purchase order not found.");
-	if (po.status !== "draft") return fail("Only draft purchase orders can be sent.");
 
 	const rawLines = (po.purchase_order_lines ?? []) as {
 		sku: string;
@@ -528,8 +564,6 @@ export async function sendPurchaseOrderAction(
 		ordered: number | string;
 		unit_cost: number | string;
 	}[];
-	if (rawLines.length === 0) return fail("Add at least one part before sending.");
-
 	const lines = rawLines.map((l) => ({
 		sku: l.sku,
 		name: l.name,
@@ -537,31 +571,10 @@ export async function sendPurchaseOrderAction(
 		ordered: Number(l.ordered),
 		unitCost: Number(l.unit_cost),
 	}));
-	const total = totalOf(lines);
-	const poApprovalLimit = (await getCompanyConfig()).tax.poApprovalLimit;
-	const status: POStatus = needsApproval(total, poApprovalLimit) ? "approval" : "sent";
-
-	const { data: updated, error } = await supabase
-		.from("purchase_orders")
-		.update(
-			status === "approval"
-				? {
-						status,
-						expected: parsedDate.data,
-						approval_requested_at: new Date().toISOString(),
-					}
-				: { status, expected: parsedDate.data },
-		)
-		.eq("number", number)
-		.eq("status", "draft")
-		.select("number");
-	if (error) return fail(error.message);
-	if (!updated?.length) return fail("Only draft purchase orders can be sent.");
 
 	const { error: auditError } = await supabase.from("audit_logs").insert({
 		actor_id: actor.id,
-		action:
-			status === "approval" ? "purchase_order.approval_requested" : "purchase_order.sent",
+		action: status === "approval" ? "purchase_order.approval_requested" : "purchase_order.sent",
 		entity_type: "purchase_order",
 		entity_id: number,
 		new_values: { status, expected: parsedDate.data, total },
@@ -640,13 +653,15 @@ export async function approvePurchaseOrderAction(
 	if (error) return fail(error.message);
 	if (!updated?.length) return fail("That purchase order is no longer waiting for approval.");
 
-	const lines = ((po.purchase_order_lines ?? []) as {
-		sku: string;
-		name: string;
-		unit: string;
-		ordered: number | string;
-		unit_cost: number | string;
-	}[]).map((l) => ({
+	const lines = (
+		(po.purchase_order_lines ?? []) as {
+			sku: string;
+			name: string;
+			unit: string;
+			ordered: number | string;
+			unit_cost: number | string;
+		}[]
+	).map((l) => ({
 		sku: l.sku,
 		name: l.name,
 		unit: l.unit,
@@ -775,10 +790,7 @@ export async function returnPurchaseOrderToDraftAction(
 const deliverySchema = z
 	.object({
 		received: z.record(z.string(), z.number().nonnegative().max(1_000_000)),
-		date: isoDate.refine(
-			(d) => !dayjs(d).isAfter(dayjs(), "day"),
-			"Delivery date cannot be in the future.",
-		),
+		date: isoDate.refine((d) => d <= lagosToday(), "Delivery date cannot be in the future."),
 		quality: z.enum(["As ordered", "Minor issues", "Rejected some"]),
 	})
 	.refine(

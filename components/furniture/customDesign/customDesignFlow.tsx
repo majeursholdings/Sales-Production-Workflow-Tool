@@ -6,7 +6,10 @@ import dayjs from "dayjs";
 import customParseFormat from "dayjs/plugin/customParseFormat";
 import { Check, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
-import { buildPartsListAction } from "@/app/(dashboard)/furniture-types/custom-design/actions";
+import {
+	buildPartsListAction,
+	requestMoreAgentRunsAction,
+} from "@/app/(dashboard)/furniture-types/custom-design/actions";
 import { createCostRequestAction } from "@/app/(dashboard)/cost-requests/actions";
 import { Button, LinkButton } from "@/components/common/buttons";
 import { Card } from "@/components/common/card";
@@ -79,7 +82,21 @@ export default function CustomDesignFlow({
 	const [phase, setPhase] = useState<Phase>({ name: "upload" });
 	const [step, setStep] = useState(0);
 	const [error, setError] = useState<string | null>(null);
+	/** Today's AI runs are used up: offer to ask the MD or GM for more. */
+	const [limit, setLimit] = useState<"reached" | "requested" | null>(null);
 	const [sending, startSending] = useTransition();
+	const [asking, startAsking] = useTransition();
+
+	const askForMoreRuns = () =>
+		startAsking(async () => {
+			const res = await requestMoreAgentRunsAction("");
+			if (!res.ok) {
+				toast.error(res.message);
+				return;
+			}
+			setLimit("requested");
+			toast.success("Request sent. You'll get a notification when the MD or GM replies.");
+		});
 
 	const form = useForm<Values>({
 		mode: "onTouched",
@@ -119,6 +136,7 @@ export default function CustomDesignFlow({
 
 	const build = async (values: Values) => {
 		setError(null);
+		setLimit(null);
 		const id = ++run.current;
 		const uploaded = await resolveUploadedPhotos("cost-requests", values.photos);
 		if (id !== run.current) return;
@@ -161,6 +179,7 @@ export default function CustomDesignFlow({
 		clearTimers();
 		if (!result.ok) {
 			setError(result.message);
+			if ("limitReached" in result) setLimit("reached");
 			setPhase({ name: "upload" });
 			return;
 		}
@@ -373,7 +392,20 @@ export default function CustomDesignFlow({
 								aria-hidden="true"
 								className="mt-0.5 size-5 shrink-0 text-danger-fg"
 							/>
-							<span>{error}</span>
+							<div className="flex flex-col items-start gap-2">
+								<span>{error}</span>
+								{limit === "reached" && (
+									<Button size="sm" disabled={asking} onClick={askForMoreRuns}>
+										{asking ? "Asking…" : "Ask the MD or GM for more runs"}
+									</Button>
+								)}
+								{limit === "requested" && (
+									<span className="text-small text-fg-secondary">
+										Request sent. You&apos;ll be notified when it&apos;s
+										answered.
+									</span>
+								)}
+							</div>
 						</div>
 					)}
 					<MainForm<Values>

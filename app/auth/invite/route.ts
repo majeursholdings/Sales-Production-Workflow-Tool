@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { appUrl } from "@/lib/appUrl";
-import { inviteOwner } from "@/lib/invites";
+import { consumeInvite, inviteOwner } from "@/lib/invites";
 import { afterLinkSignIn } from "@/lib/linkSignIn";
 import { isAccountLocked } from "@/lib/loginLock";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 /**
- * The link in an invite email: checks our 48-hour token, verifies the account is
+ * The link in an invite email (works once): checks our 48-hour token, verifies the account is
  * still active and unlocked, then signs the person in (a one-time Supabase link
  * minted and used right here, never emailed) and sends them to /welcome to set
  * their password.
@@ -34,6 +34,9 @@ export async function GET(request: NextRequest) {
 	if (await isAccountLocked(email)) {
 		return NextResponse.redirect(`${origin}/login?error=locked`);
 	}
+
+	// One use only: a second click (or a forwarded copy) gets "expired".
+	if (!(await consumeInvite(token, invite.userId))) return fail;
 
 	const { data: link, error: linkError } = await admin.auth.admin.generateLink({
 		type: "magiclink",

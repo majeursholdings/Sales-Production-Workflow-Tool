@@ -166,7 +166,13 @@ ${stock || "(empty)"}`;
 // ─── Reading the reply ───────────────────────────────────────────────────────
 
 const text = (max: number) => z.string().trim().max(max);
-const hours = z.coerce.number().nonnegative();
+// Caps keep a confused reply from producing absurd costs.
+// (hours are clamped, not refused: one bad row would otherwise drop them all).
+const hours = z.coerce
+	.number()
+	.nonnegative()
+	.transform((h) => Math.min(h, 2000));
+const MAX_QTY = 100_000;
 
 const replySchema = z.object({
 	title: text(120).min(1).catch("Custom piece"),
@@ -183,7 +189,7 @@ const partSchema = z.object({
 	sku: z.string().trim().nullish().catch(null),
 	unit: text(40).nullish().catch(null),
 	use: text(80).catch(""),
-	qty: z.coerce.number().positive(),
+	qty: z.coerce.number().positive().max(MAX_QTY),
 	confidence: z.coerce.number().catch(50),
 	pin: z.tuple([z.coerce.number(), z.coerce.number()]).nullish().catch(null),
 	doubt: text(400).nullish().catch(null),
@@ -191,7 +197,7 @@ const partSchema = z.object({
 		.array(
 			z.object({
 				sku: z.string().trim(),
-				qty: z.coerce.number().positive(),
+				qty: z.coerce.number().positive().max(MAX_QTY),
 				why: text(400).catch(""),
 			}),
 		)
@@ -509,11 +515,17 @@ export async function runPartsAgent(req: PartsAgentRequest): Promise<ActionResul
 		table: Record<string, number>,
 		use: string,
 		note: string,
-	) =>
-		rows.flatMap((r): DesignPart[] => {
+	) => {
+		// The same role or machine listed twice becomes one row (ids must be unique)
+		const totals = new Map<string, number>();
+		for (const r of rows) {
 			const key = Object.keys(table).find((k) => lower(k) === lower(r.name));
-			if (!key || r.hours <= 0) return [];
-			const hours = Math.round(r.hours * 4) / 4;
+			if (key && r.hours > 0) totals.set(key, (totals.get(key) ?? 0) + r.hours);
+		}
+		return [...totals].flatMap(([key, total]): DesignPart[] => {
+			const hours = Math.round(total * 4) / 4;
+			// Under 8 minutes rounds to 0: nothing to charge
+			if (hours <= 0) return [];
 			return [
 				{
 					id: `${use.toLowerCase()}-${lower(key).replace(/[^a-z0-9]+/g, "-")}`,
@@ -532,6 +544,7 @@ export async function runPartsAgent(req: PartsAgentRequest): Promise<ActionResul
 				},
 			];
 		});
+	};
 	const labour = timeRows(
 		out.labour.map((l) => ({ name: l.role, hours: l.hours })),
 		rates.labourRates,

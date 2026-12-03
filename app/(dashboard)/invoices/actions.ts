@@ -1,6 +1,6 @@
 "use server";
 
-import dayjs from "dayjs";
+import { lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -32,7 +32,7 @@ const paymentSchema = z.object({
 	date: z
 		.string()
 		.regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date the payment landed.")
-		.refine((d) => !dayjs(d).isAfter(dayjs(), "day"), "The date can't be in the future."),
+		.refine((d) => d <= lagosToday(), "The date can't be in the future."),
 	method: z.enum(["transfer", "cash", "pos"]).default("transfer"),
 });
 

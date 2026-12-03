@@ -23,6 +23,7 @@ import AssetsTab from "./assetsTab";
 import HistoryTab from "./historyTab";
 import PerformanceTab from "./performanceTab";
 import RunDetailDrawer from "./runDetailDrawer";
+import RunRequestsCard from "./runRequestsCard";
 
 const RANGE_OPTIONS: { value: AgentRangeKey; label: string }[] = [
 	{ value: "7d", label: "7 days" },
@@ -148,6 +149,8 @@ export default function AiAgentPageContent({
 					</div>
 				}
 			/>
+
+			<RunRequestsCard requests={data.runRequests} today={data.today} />
 
 			{/* Unified filter & view bar */}
 			<div className="flex flex-wrap items-center justify-between gap-3">

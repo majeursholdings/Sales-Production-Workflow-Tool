@@ -1,5 +1,6 @@
 "use server";
 
+import { exactIMatch } from "@/lib/likePattern";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
@@ -165,7 +166,7 @@ async function findActiveStaffConflict(
 		.from("staff_members")
 		.select("id")
 		.eq("is_active", true)
-		.ilike("email", email);
+		.filter("email", "imatch", exactIMatch(email));
 	let phoneQuery = supabase
 		.from("staff_members")
 		.select("id")
@@ -178,8 +179,8 @@ async function findActiveStaffConflict(
 	}
 
 	const [{ data: emailMatch }, { data: phoneMatch }] = await Promise.all([
-		emailQuery.maybeSingle(),
-		phoneQuery.maybeSingle(),
+		emailQuery.limit(1).maybeSingle(),
+		phoneQuery.limit(1).maybeSingle(),
 	]);
 
 	if (emailMatch) {
@@ -211,7 +212,8 @@ export async function saveStaffMemberAction(
 		if (!isOwnerAppRole(actor.roleKey)) {
 			return {
 				ok: false,
-				message: "Only the Managing Director or General Manager can invite people to the app.",
+				message:
+					"Only the Managing Director or General Manager can invite people to the app.",
 			};
 		}
 		if (!hasAdminClient()) {
@@ -296,7 +298,8 @@ export async function saveStaffMemberAction(
 			const { data: existingProfile } = await admin
 				.from("profiles")
 				.select("id")
-				.ilike("email", effectiveEmail)
+				.filter("email", "imatch", exactIMatch(effectiveEmail))
+				.limit(1)
 				.maybeSingle();
 			if (existingProfile) {
 				return {
@@ -417,7 +420,8 @@ export async function saveStaffMemberAction(
 		const { data: existingProfile } = await admin
 			.from("profiles")
 			.select("id")
-			.ilike("email", input.email)
+			.filter("email", "imatch", exactIMatch(input.email))
+			.limit(1)
 			.maybeSingle();
 		if (existingProfile) {
 			return {

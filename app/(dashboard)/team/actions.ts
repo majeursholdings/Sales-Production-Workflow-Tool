@@ -1,5 +1,6 @@
 "use server";
 
+import { exactIMatch } from "@/lib/likePattern";
 import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -127,7 +128,8 @@ export async function createTeamMemberAction(
 				.from("staff_members")
 				.select("id")
 				.eq("is_active", true)
-				.ilike("email", email)
+				.filter("email", "imatch", exactIMatch(email))
+				.limit(1)
 				.maybeSingle(),
 			supabase
 				.from("staff_members")
@@ -213,7 +215,8 @@ export async function createTeamMemberAction(
 			.select("id, team, role")
 			.eq("is_active", true)
 			.is("user_id", null)
-			.ilike("email", email)
+			.filter("email", "imatch", exactIMatch(email))
+			.limit(1)
 			.maybeSingle();
 		if (existingStaff) {
 			const { error: linkError } = await supabase
@@ -330,7 +333,10 @@ export async function updateTeamMemberAction(
 				p_user_id: userId,
 			});
 			if (revokeError) {
-				console.error("Failed to revoke user sessions on role change:", revokeError.message);
+				console.error(
+					"Failed to revoke user sessions on role change:",
+					revokeError.message,
+				);
 			}
 		}
 	}

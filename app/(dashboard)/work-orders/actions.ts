@@ -1,8 +1,9 @@
 "use server";
 
-import dayjs from "dayjs";
+import { lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { formatNaira } from "@/lib/currency";
 import { addressLine } from "@/lib/address";
 import { postalAddressSchema } from "@/lib/address/schema";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -59,11 +60,7 @@ async function notifyRoles(
 	},
 	excludeUserId: string,
 ) {
-	await sendRoleNotifications(
-		roles,
-		{ ...payload, entityType: "job_card" },
-		excludeUserId,
-	);
+	await sendRoleNotifications(roles, { ...payload, entityType: "job_card" }, excludeUserId);
 }
 
 async function openCard(number: string): Promise<JobCard | string> {
@@ -327,7 +324,7 @@ export async function logTimeAction(number: string, raw: TimeLog): Promise<Actio
 	const parsed = logSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid time log.");
 	const d = parsed.data;
-	if (d.date > dayjs().format("YYYY-MM-DD")) return fail("Time can't be logged ahead of today.");
+	if (d.date > lagosToday()) return fail("Time can't be logged ahead of today.");
 
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
@@ -444,7 +441,7 @@ export async function recordRedoAction(number: string, raw: RedoRecord): Promise
 	const parsed = redoSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid redo.");
 	const d = parsed.data;
-	if (d.date > dayjs().format("YYYY-MM-DD")) return fail("Redo date cannot be in the future.");
+	if (d.date > lagosToday()) return fail("Redo date cannot be in the future.");
 
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
@@ -539,7 +536,7 @@ export async function recordDeliveryAction(
 	const parsed = deliverySchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid delivery.");
 	const d = parsed.data;
-	if (d.date > dayjs().format("YYYY-MM-DD"))
+	if (d.date > lagosToday())
 		return fail("Delivery date cannot be in the future.");
 
 	const card = await openCard(number);
@@ -547,6 +544,19 @@ export async function recordDeliveryAction(
 	const after = recordDelivery(card, d);
 
 	const supabase = await createClient();
+	if (d.outcome === "accepted") {
+		// Unpaid work stays open (it can still go back for fixes) until the invoice is cleared
+		const { data: due, error: dueError } = await supabase.rpc("job_card_balance_due", {
+			p_number: number,
+		});
+		if (dueError) return fail(dueError.message);
+		const { invoice, balance } = due as { invoice: string | null; balance: number | string };
+		if (Number(balance) > 0) {
+			return fail(
+				`${formatNaira(Number(balance))} is still owed on ${invoice}. The job card stays open until it's paid in full, and can still go back for fixes.`,
+			);
+		}
+	}
 	if (d.outcome === "rejected") {
 		const event = after.steps[d.backTo].redos.at(-1)!;
 		const { error } = await supabase.from("job_card_redos").insert({
@@ -734,7 +744,8 @@ export async function reservePartsAction(
 export async function pickPartAction(number: string, sku: string): Promise<ActionResult> {
 	const actor = await userWith("work_orders.edit_status");
 	if (!actor) return fail(NO_ACCESS);
-	if (typeof sku !== "string" || !sku.trim() || sku.length > 100) return fail("Invalid part SKU.");
+	if (typeof sku !== "string" || !sku.trim() || sku.length > 100)
+		return fail("Invalid part SKU.");
 	if (typeof number !== "string" || !number.trim()) return fail("Invalid job card.");
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);

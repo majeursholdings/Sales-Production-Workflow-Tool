@@ -9,9 +9,10 @@ import { sendPasswordReset } from "@/lib/email/authEmails";
 import { finishInvite } from "@/lib/invites";
 import {
 	ACCOUNT_LOCKED_MESSAGE,
+	beginPasswordAttempt,
 	clearWrongPasswords,
+	endPasswordAttempt,
 	isAccountLocked,
-	lockMessage,
 	recordWrongPassword,
 } from "@/lib/loginLock";
 import { passwordProblem } from "@/lib/passwordRules";
@@ -62,8 +63,9 @@ export async function signIn(input: {
 	const admin = createAdminClient();
 	const [cookieStore, { secure }] = await Promise.all([cookies(), requestInfo()]);
 
-	// Paused (3 wrong) or locked (5 wrong): don't check the password at all.
-	const locked = await lockMessage(email);
+	// Paused (3 wrong), locked (5 wrong) or another attempt in progress: don't
+	// check the password at all.
+	const locked = await beginPasswordAttempt(email);
 	if (locked) return { ok: false, message: locked };
 
 	const supabase = await createClient({ remember });
@@ -72,6 +74,7 @@ export async function signIn(input: {
 	if (error || !data.user || !data.session) {
 		const wrongPassword =
 			error?.code === "invalid_credentials" || error?.message === "Invalid login credentials";
+		if (!wrongPassword) await endPasswordAttempt(email);
 		return {
 			ok: false,
 			message: wrongPassword

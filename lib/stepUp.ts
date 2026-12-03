@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { currentSession } from "@/lib/currentSession";
-import { clearWrongPasswords, lockMessage, recordWrongPassword } from "@/lib/loginLock";
+import {
+	beginPasswordAttempt,
+	clearWrongPasswords,
+	endPasswordAttempt,
+	recordWrongPassword,
+} from "@/lib/loginLock";
+import { claimCodeAttempt, clearCodeAttempts } from "@/lib/twoStepAttempts";
 import { createThrowawayClient } from "@/utils/supabase/server";
 
 /**
@@ -46,7 +52,7 @@ export async function confirmIdentity(raw: StepUpProof): Promise<StepUpResult> {
 	const email = session.email.toLowerCase();
 
 	// Password, on a throwaway client so this session isn't replaced
-	const locked = await lockMessage(email);
+	const locked = await beginPasswordAttempt(email);
 	if (locked) return { ok: false, message: locked };
 	const checker = await createThrowawayClient();
 	const { error: passwordError } = await checker.auth.signInWithPassword({ email, password });
@@ -58,12 +64,15 @@ export async function confirmIdentity(raw: StepUpProof): Promise<StepUpResult> {
 				message: next.startsWith("Too many") ? next : "Your password isn't right.",
 			};
 		}
+		await endPasswordAttempt(email);
 		return { ok: false, message: "Couldn't check your password. Try again." };
 	}
 	await checker.auth.signOut({ scope: "local" });
 	await clearWrongPasswords(email);
 
 	// A fresh code
+	const limited = await claimCodeAttempt(session.user.id);
+	if (limited) return { ok: false, message: limited };
 	if (method === "app") {
 		const { data: factors, error } = await session.supabase.auth.mfa.listFactors();
 		const factor = factors?.totp.find((f) => f.status === "verified");
@@ -89,6 +98,7 @@ export async function confirmIdentity(raw: StepUpProof): Promise<StepUpResult> {
 		}
 		await client.auth.signOut({ scope: "local" });
 	}
+	await clearCodeAttempts(session.user.id);
 
 	return { ok: true, userId: session.user.id };
 }

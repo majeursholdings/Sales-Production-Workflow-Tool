@@ -1,6 +1,7 @@
 "use server";
 
 import dayjs from "dayjs";
+import { lagosNow, lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -15,7 +16,7 @@ const expenseSchema = z.object({
 	date: z
 		.string()
 		.regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date it was paid.")
-		.refine((d) => !dayjs(d).isAfter(dayjs(), "day"), "The date can't be in the future."),
+		.refine((d) => d <= lagosToday(), "The date can't be in the future."),
 	category: z
 		.string()
 		.refine(
@@ -25,7 +26,10 @@ const expenseSchema = z.object({
 	amount: z
 		.number()
 		.positive("Enter an amount greater than ₦0.")
-		.max(MAX_MONEY, "Amount is too large."),
+		.max(MAX_MONEY, "Amount is too large.")
+		// Stored to the kobo, like payments
+		.transform((n) => Math.round(n * 100) / 100)
+		.refine((n) => n > 0, "Enter an amount greater than ₦0."),
 	paidTo: z.string().trim().min(1, "Enter who was paid.").max(120, "Name is too long."),
 	method: z.enum(["transfer", "cash", "pos"]),
 	reference: z.string().trim().max(120, "Reference is too long.").default(""),
@@ -59,7 +63,7 @@ export async function recordExpenseAction(raw: NewExpense): Promise<ActionResult
 	const e = parsed.data;
 
 	const reference =
-		e.reference || `MAJ-EXP-${dayjs(e.date).format("YYYYMMDD")}-${dayjs().format("HHmm")}`;
+		e.reference || `MAJ-EXP-${dayjs(e.date).format("YYYYMMDD")}-${lagosNow().format("HHmm")}`;
 
 	const supabase = await createClient();
 	const { data, error } = await supabase

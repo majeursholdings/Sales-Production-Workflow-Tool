@@ -43,7 +43,8 @@ export const inventoryTitle = {
 
 type Drawer =
 	| { kind: "add" }
-	| { kind: "edit"; sku: string }
+	/** inStockWas: the stock count when the drawer opened, so a delivery received meanwhile isn't overwritten. */
+	| { kind: "edit"; sku: string; inStockWas: number }
 	| { kind: "raise" }
 	| { kind: "import" }
 	| null;
@@ -144,7 +145,11 @@ export default function InventoryPageContent({
 	const onOrder = skusOnOrder(orders);
 
 	const save = async (part: Part, mode: "create" | "edit") => {
-		const result = await savePartAction({ ...part, mode });
+		const result = await savePartAction({
+			...part,
+			mode,
+			inStockWas: mode === "edit" && drawer?.kind === "edit" ? drawer.inStockWas : undefined,
+		});
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
@@ -258,7 +263,7 @@ export default function InventoryPageContent({
 					canViewPrices={canViewPrices}
 					canEdit={canEdit}
 					onAdd={() => setDrawer({ kind: "add" })}
-					onEdit={(p) => setDrawer({ kind: "edit", sku: p.sku })}
+					onEdit={(p) => setDrawer({ kind: "edit", sku: p.sku, inStockWas: p.inStock })}
 				/>
 			</Suspense>
 

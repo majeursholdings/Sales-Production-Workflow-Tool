@@ -1,6 +1,6 @@
 "use server";
 
-import dayjs from "dayjs";
+import { lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -31,6 +31,8 @@ const partSchema = z.object({
 	spec: z.string().trim().max(240).default(""),
 	unitCost: z.number().nonnegative("Unit cost cannot be negative").max(MAX_MONEY),
 	inStock: z.number().nonnegative("Stock cannot be negative").max(1_000_000),
+	/** Edits: the stock count the form started from. Stock is only written when it changed. */
+	inStockWas: z.number().nonnegative().optional(),
 	reorderLevel: z.number().nonnegative("Reorder level cannot be negative").max(1_000_000),
 	supplierId: z.string().trim().default(""),
 	notes: z.string().trim().max(1000).default(""),
@@ -127,10 +129,15 @@ export async function savePartAction(
 	const supabase = await createClient();
 	const { data: before, error: readError } = await supabase
 		.from("parts")
-		.select("name, unit_cost, reserved, is_archived, photo_url")
+		.select("name, unit_cost, in_stock, reserved, is_archived, photo_url")
 		.eq("sku", p.sku)
 		.maybeSingle();
 	if (readError) return fail(readError.message);
+
+	// An edit that left the stock count alone doesn't write it, so stock received or
+	// picked while the form was open isn't put back to the old number.
+	const inStockWas = p.inStockWas === undefined ? undefined : round2(p.inStockWas);
+	const stockEdited = !before || inStockWas === undefined || inStockWas !== inStock;
 
 	if (p.mode === "create" && before) {
 		return fail(
@@ -143,7 +150,7 @@ export async function savePartAction(
 		return fail(`Part ${p.sku} could not be found.`);
 	}
 
-	if (before && inStock < Number(before.reserved)) {
+	if (before && stockEdited && inStock < Number(before.reserved)) {
 		return fail(
 			`In stock (${inStock}) cannot be less than the ${Number(before.reserved)} reserved for confirmed job cards.`,
 		);
@@ -164,7 +171,7 @@ export async function savePartAction(
 	const costChanged = !before || oldCost !== unitCost;
 	const nextPhotoUrl =
 		p.photoUrl !== undefined ? p.photoUrl || null : (before?.photo_url ?? null);
-	const todayIso = dayjs().format("YYYY-MM-DD");
+	const todayIso = lagosToday();
 
 	const columns = {
 		name: p.name,
@@ -172,7 +179,7 @@ export async function savePartAction(
 		unit: p.unit,
 		spec: p.spec,
 		unit_cost: unitCost,
-		in_stock: inStock,
+		...(stockEdited && { in_stock: inStock }),
 		reorder_level: reorderLevel,
 		supplier_id: p.supplierId || null,
 		notes: p.notes,
@@ -183,9 +190,23 @@ export async function savePartAction(
 		}),
 	};
 
-	const { error } = before
-		? await supabase.from("parts").update(columns).eq("sku", p.sku)
-		: await supabase.from("parts").insert({ sku: p.sku, ...columns });
+	let error;
+	if (!before) {
+		({ error } = await supabase
+			.from("parts")
+			.insert({ sku: p.sku, in_stock: inStock, ...columns }));
+	} else {
+		let update = supabase.from("parts").update(columns).eq("sku", p.sku);
+		// A changed count is only written over the number the form started from
+		if (stockEdited && inStockWas !== undefined) update = update.eq("in_stock", inStockWas);
+		const { data: updatedRows, error: updateError } = await update.select("sku");
+		error = updateError;
+		if (!error && !updatedRows?.length) {
+			return fail(
+				`Stock for ${p.name} changed while you were editing (now ${Number(before.in_stock)}). Close the form and enter the count again.`,
+			);
+		}
+	}
 	if (error) {
 		return fail(
 			error.code === "23505" ? `${p.sku} is already used by another part.` : error.message,
@@ -280,7 +301,9 @@ export async function savePartAction(
 /** Imports a supplier price list CSV: updates matching SKUs' unit costs and creates valid new parts. */
 export async function importPriceListAction(
 	raw: PriceListImportInput,
-): Promise<ActionResult<{ updated: number; created: number; costChanges: number; skipped: number }>> {
+): Promise<
+	ActionResult<{ updated: number; created: number; costChanges: number; skipped: number }>
+> {
 	const actor = await userWith("materials.edit");
 	if (!actor) return fail(NO_ACCESS);
 
@@ -324,7 +347,7 @@ export async function importPriceListAction(
 	}
 
 	const bySku = new Map((existingParts ?? []).map((row) => [row.sku as string, row]));
-	const todayIso = dayjs().format("YYYY-MM-DD");
+	const todayIso = lagosToday();
 	const actorLabel = `${actor.name} (${actor.role})`;
 
 	let updated = 0;
@@ -422,7 +445,9 @@ export async function importPriceListAction(
 			if (insError) return fail(`Failed on ${row.sku}: ${insError.message}`);
 			created++;
 			costChanges++;
-			changedSummaries.push(`${row.name} (${row.sku}) added at ${costLabel(unitCost)}/${row.unit}`);
+			changedSummaries.push(
+				`${row.name} (${row.sku}) added at ${costLabel(unitCost)}/${row.unit}`,
+			);
 
 			if (rowSupplierId) {
 				await supabase
@@ -475,18 +500,35 @@ export async function importPriceListAction(
 export async function setPartArchivedAction(sku: string, archived: boolean): Promise<ActionResult> {
 	const actor = await userWith("materials.edit");
 	if (!actor) return fail(NO_ACCESS);
-	if (typeof sku !== "string" || !sku.trim() || sku.length > 100 || typeof archived !== "boolean") {
+	if (
+		typeof sku !== "string" ||
+		!sku.trim() ||
+		sku.length > 100 ||
+		typeof archived !== "boolean"
+	) {
 		return fail("Invalid part.");
 	}
 
 	const supabase = await createClient();
-	const { data, error } = await supabase
-		.from("parts")
-		.update({ is_archived: archived })
-		.eq("sku", sku)
-		.select("sku, name");
+	let update = supabase.from("parts").update({ is_archived: archived }).eq("sku", sku);
+	// Stock held for open job cards must be picked or released first. Checked in
+	// the update itself, so a reservation made meanwhile still stops it.
+	if (archived) update = update.eq("reserved", 0);
+	const { data, error } = await update.select("sku, name");
 	if (error) return fail(error.message);
-	if (!data?.length) return fail("Part not found.");
+	if (!data?.length) {
+		const { data: part } = await supabase
+			.from("parts")
+			.select("reserved")
+			.eq("sku", sku)
+			.maybeSingle();
+		if (archived && part && Number(part.reserved) > 0) {
+			return fail(
+				`${Number(part.reserved)} of this part are held for open job cards. Archive it once they're picked or released.`,
+			);
+		}
+		return fail("Part not found.");
+	}
 
 	const { error: auditError } = await supabase.from("audit_logs").insert({
 		actor_id: actor.id,

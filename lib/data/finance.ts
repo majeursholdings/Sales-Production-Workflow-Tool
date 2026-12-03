@@ -1,4 +1,4 @@
-import dayjs from "dayjs";
+import { lagosToday } from "@/lib/lagosTime";
 import { getCompanyConfig } from "@/lib/data/companySettings";
 import { getInvoices } from "@/lib/data/invoices";
 import {
@@ -51,6 +51,13 @@ type OrderRow = {
 		received: number | string;
 		unit_cost: number | string;
 	}[];
+	/** Each delivery's parts: one finance entry per delivery, on its own date. */
+	purchase_order_receipts: {
+		delivery_id: string;
+		delivered_on: string;
+		qty: number | string;
+		unit_cost: number | string;
+	}[];
 };
 
 type MaintenanceRow = {
@@ -75,30 +82,36 @@ const PAYMENT_TEXT = {
  * The ledger behind Revenue & expenses, built from real money movements:
  * - money in: every payment recorded on an invoice (deposits, balances, part payments);
  * - money out: expenses recorded by hand, materials received on purchase orders
- *   (received quantity × unit cost, dated the day the delivery was recorded),
+ *   (one entry per delivery: quantity received × unit cost, on that delivery's date),
  *   and paid machine maintenance logs.
  */
 export async function getFinanceData(): Promise<FinanceData> {
 	const supabase = await createClient();
-	const [settings, invoices, expensesResult, ordersResult, maintenanceResult] = await Promise.all([
-		getCompanyConfig(),
-		getInvoices(),
-		supabase
-			.from("expenses")
-			.select("id, paid_on, category, amount, paid_to, method, reference, note, recorded_by_name")
-			.order("paid_on", { ascending: false }),
-		supabase
-			.from("purchase_orders")
-			.select(
-				"number, order_date, delivered_on, status, raised_by, suppliers(business), purchase_order_lines(ordered, received, unit_cost)",
-			)
-			.in("status", ["approval", "sent", "part", "received"]),
-		supabase
-			.from("machine_maintenance")
-			.select("id, machine_id, done_on, type, done_by, logged_by, notes, cost, machines(name)")
-			.gt("cost", 0)
-			.order("done_on", { ascending: false }),
-	]);
+	const [settings, invoices, expensesResult, ordersResult, maintenanceResult] = await Promise.all(
+		[
+			getCompanyConfig(),
+			getInvoices(),
+			supabase
+				.from("expenses")
+				.select(
+					"id, paid_on, category, amount, paid_to, method, reference, note, recorded_by_name",
+				)
+				.order("paid_on", { ascending: false }),
+			supabase
+				.from("purchase_orders")
+				.select(
+					"number, order_date, delivered_on, status, raised_by, suppliers(business), purchase_order_lines(ordered, received, unit_cost), purchase_order_receipts(delivery_id, delivered_on, qty, unit_cost)",
+				)
+				.in("status", ["approval", "sent", "part", "received"]),
+			supabase
+				.from("machine_maintenance")
+				.select(
+					"id, machine_id, done_on, type, done_by, logged_by, notes, cost, machines(name)",
+				)
+				.gt("cost", 0)
+				.order("done_on", { ascending: false }),
+		],
+	);
 	if (expensesResult.error) {
 		throw new Error(`Failed to load expenses: ${expensesResult.error.message}`);
 	}
@@ -150,23 +163,30 @@ export async function getFinanceData(): Promise<FinanceData> {
 			return total + count * Number(l.unit_cost);
 		}, 0);
 
+	// One entry per delivery, so part deliveries land in the month they arrived
 	const materials: FinanceEntry[] = orders.flatMap((po) => {
-		const amount = sum(po.purchase_order_lines ?? [], "received");
-		if (amount <= 0) return [];
-		return [
-			{
-				id: `po-${po.number}`,
-				date: po.delivered_on ?? po.order_date,
+		const deliveries = new Map<string, { date: string; amount: number }>();
+		for (const r of po.purchase_order_receipts ?? []) {
+			const delivery = deliveries.get(r.delivery_id) ?? { date: r.delivered_on, amount: 0 };
+			delivery.amount += Number(r.qty) * Number(r.unit_cost);
+			deliveries.set(r.delivery_id, delivery);
+		}
+		const several = deliveries.size > 1;
+		return [...deliveries.entries()]
+			.filter(([, d]) => d.amount > 0)
+			.sort(([, a], [, b]) => a.date.localeCompare(b.date))
+			.map(([deliveryId, d], i) => ({
+				id: `po-${po.number}-${deliveryId}`,
+				date: d.date,
 				kind: "out" as const,
 				category: "mat" as const,
-				amount,
-				description: `Materials from ${po.suppliers?.business ?? "supplier"}`,
+				amount: d.amount,
+				description: `Materials from ${po.suppliers?.business ?? "supplier"}${several ? ` (delivery ${i + 1})` : ""}`,
 				reference: po.number,
 				recordedBy: po.raised_by,
 				href: `/purchase-orders?search=${encodeURIComponent(po.number)}`,
 				linkKind: "purchase_order" as const,
-			},
-		];
+			}));
 	});
 
 	const machineCosts: FinanceEntry[] = maintenance.map((m) => ({
@@ -187,7 +207,7 @@ export async function getFinanceData(): Promise<FinanceData> {
 	const openOrders = orders.filter((po) => po.status !== "received");
 
 	return {
-		today: dayjs().format("YYYY-MM-DD"),
+		today: lagosToday(),
 		vatRate: settings.tax.vatPercent / 100,
 		entries: [...income, ...running, ...materials, ...machineCosts].sort((a, b) =>
 			b.date.localeCompare(a.date),

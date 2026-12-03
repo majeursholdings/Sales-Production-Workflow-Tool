@@ -148,6 +148,41 @@ export async function saveAiSettingsAction(
 
 	const admin = createAdminClient();
 	const now = dayjs().toISOString();
+	// Providers first, all in one statement (all saved or none), so the default
+	// provider is never switched to one whose key didn't save. Every row carries
+	// its key columns, so an untouched key is written back as it was.
+	const { data: storedKeys, error: storedError } = await admin
+		.from("ai_provider_keys")
+		.select("provider, api_key_encrypted, key_last4");
+	if (storedError) return fail(storedError.message);
+	const stored = new Map((storedKeys ?? []).map((k) => [k.provider as string, k]));
+	const { error: keysError } = await admin.from("ai_provider_keys").upsert(
+		AI_PROVIDERS.map((p) => {
+			const input = v.providers[p];
+			const current = stored.get(p);
+			const keyPatch = input.apiKey
+				? {
+						api_key_encrypted: encryptSecret(input.apiKey),
+						key_last4: input.apiKey.slice(-4),
+					}
+				: input.removeKey
+					? { api_key_encrypted: null, key_last4: null }
+					: {
+							api_key_encrypted: current?.api_key_encrypted ?? null,
+							key_last4: current?.key_last4 ?? null,
+						};
+			return {
+				provider: p,
+				model: input.model,
+				base_url: allowedBaseUrl(p, input.baseUrl),
+				...keyPatch,
+				updated_by: actor.id,
+				updated_at: now,
+			};
+		}),
+	);
+	if (keysError) return fail(keysError.message);
+
 	const { error: settingsError } = await admin
 		.from("ai_agent_settings")
 		.update({
@@ -161,24 +196,6 @@ export async function saveAiSettingsAction(
 		})
 		.eq("id", 1);
 	if (settingsError) return fail(settingsError.message);
-
-	for (const p of AI_PROVIDERS) {
-		const input = v.providers[p];
-		const keyPatch = input.apiKey
-			? { api_key_encrypted: encryptSecret(input.apiKey), key_last4: input.apiKey.slice(-4) }
-			: input.removeKey
-				? { api_key_encrypted: null, key_last4: null }
-				: {};
-		const { error } = await admin.from("ai_provider_keys").upsert({
-			provider: p,
-			model: input.model,
-			base_url: allowedBaseUrl(p, input.baseUrl),
-			...keyPatch,
-			updated_by: actor.id,
-			updated_at: now,
-		});
-		if (error) return fail(error.message);
-	}
 
 	const supabase = await createClient();
 	await Promise.all([

@@ -1,6 +1,7 @@
 "use server";
 
 import dayjs from "dayjs";
+import { lagosNow, lagosToday } from "@/lib/lagosTime";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -15,7 +16,13 @@ import { formatSender, sendEmail } from "@/lib/email/mailer";
 import { quoteClientEmail } from "@/lib/email/templates";
 import { notifyRoles, notifyUser } from "@/lib/notifications";
 import { getProfileSettings } from "@/lib/profileSettings";
-import { clientLines, formatMoney, priceQuote, quoteDateLabel, ratePercent } from "@/lib/quoteBuilder";
+import {
+	clientLines,
+	formatMoney,
+	priceQuote,
+	quoteDateLabel,
+	ratePercent,
+} from "@/lib/quoteBuilder";
 import { subtotal } from "@/lib/quotes";
 import { requireRouteAccess } from "@/lib/session";
 import { createClient } from "@/utils/supabase/server";
@@ -54,7 +61,7 @@ export async function recordQuoteDepositAction(
 
 	const { quoteNumber, versionNumber, reference, method, paidOn } = parsed.data;
 	const amount = Math.round(parsed.data.amount * 100) / 100;
-	if (dayjs(paidOn).isAfter(dayjs(), "day")) {
+	if (paidOn > lagosToday()) {
 		return fail("The deposit date can't be in the future.");
 	}
 	const invoicePrefix = (await getCompanyConfig()).numbering.invoice;
@@ -304,13 +311,17 @@ export async function cancelQuoteAction(
 		.from("quotes")
 		.update({ status: "cancelled", cancel_reason: reason })
 		.eq("id", quote.id)
+		// A deposit recorded since the check above makes it paid: leave it alone
+		.not("status", "in", "(paid,cancelled)")
 		.select("id");
 
 	if (updateError) {
 		return fail(updateError.message);
 	}
 	if (!updated?.length) {
-		return fail("You don't have permission to cancel this quote.");
+		return fail(
+			"This quote couldn't be cancelled. It may have just been paid, or it isn't yours to cancel. Refresh and check.",
+		);
 	}
 
 	await Promise.all([
@@ -496,8 +507,14 @@ export async function saveBuilderQuoteAction(
 
 	const { catalog, rates } = await getBuilderCatalog();
 	const isTrade = clientRow.client_type === "Trade";
-	if (!isTrade && input.discount > 0 && !canGiveGeneralDiscount(actor.roleKey, rates.generalDiscountWho)) {
-		return fail("Your role isn't allowed to add a general discount. Check Settings → Trade program.");
+	if (
+		!isTrade &&
+		input.discount > 0 &&
+		!canGiveGeneralDiscount(actor.roleKey, rates.generalDiscountWho)
+	) {
+		return fail(
+			"Your role isn't allowed to add a general discount. Check Settings → Trade program.",
+		);
 	}
 	if (!isTrade && input.discount > rates.maxDiscount) {
 		return fail(`The general discount can be at most ${rates.maxDiscount}%.`);
@@ -528,8 +545,16 @@ export async function saveBuilderQuoteAction(
 		);
 	}
 
-	const lines = clientLines(pricing, input.projectCosts);
-	const now = dayjs();
+	// Unit prices to the kobo, and the total from those same rounded lines, exactly as
+	// record_quote_deposit rebuilds it, so the invoice total matches the quote's.
+	const round2 = (n: number) => Math.round(n * 100) / 100;
+	const lines = clientLines(pricing, input.projectCosts).map((l) => ({
+		...l,
+		unitPrice: round2(l.unitPrice),
+	}));
+	const linesSubtotal = lines.reduce((sum, l) => sum + round2(l.qty * l.unitPrice), 0);
+	const totalNgn = round2(linesSubtotal * (1 + rates.vatRate));
+	const now = lagosNow();
 	const status = send ? "sent" : "draft";
 	const fields = {
 		client_id: clientRow.id,
@@ -537,100 +562,63 @@ export async function saveBuilderQuoteAction(
 		items_summary: pricing.items
 			.map((i) => (i.qty > 1 ? `${i.name} ×${i.qty}` : i.name))
 			.join(", "),
-		status,
 		currency: input.currency,
 		exchange_rate: rates.usdRate,
 		vat_rate: rates.vatRate,
 		deposit_rate: rates.depositRate,
-		total_ngn: Math.round(pricing.total * 100) / 100,
+		total_ngn: totalNgn,
 		valid_until: now.add(rates.validDays, "day").format("YYYY-MM-DD"),
-		sent_at: send ? now.toISOString() : null,
 	};
 
-	// Update the draft saved earlier, or create the quote with the next free number
-	let quoteId: string;
-	let quoteNumber: string;
-	if (input.quoteNumber) {
-		const { data: existing, error } = await supabase
-			.from("quotes")
-			.select("id, status, created_by")
-			.eq("quote_number", input.quoteNumber)
-			.maybeSingle();
-		if (error) return fail(error.message);
-		if (!existing) return fail("The saved draft couldn't be found.");
-		if (existing.status !== "draft") return fail("This quote was already sent.");
-		if (existing.created_by && existing.created_by !== actor.id) {
-			return fail("You can only edit drafts you created.");
-		}
-		const { data: updatedRows, error: updateError } = await supabase
-			.from("quotes")
-			.update(fields)
-			.eq("id", existing.id)
-			.eq("status", "draft")
-			.select("id");
-		if (updateError) return fail(updateError.message);
-		if (!updatedRows?.length) return fail("This draft couldn't be updated. Refresh and try again.");
-		quoteId = existing.id;
-		quoteNumber = input.quoteNumber;
-	} else {
-		let created: { id: string; quote_number: string } | null = null;
-		for (let attempt = 0; attempt < 5 && !created; attempt++) {
-			const number = await getNextQuoteNumber(now);
-			const { data, error } = await supabase
-				.from("quotes")
-				.insert({
-					...fields,
-					quote_number: number,
-					created_by: actor.id,
-					created_by_name: actor.name,
-				})
-				.select("id, quote_number")
-				.single();
-			if (data) created = data;
-			// 23505: someone took the number at the same moment; try the next one
-			else if (error?.code !== "23505")
-				return fail(error?.message ?? "Could not save quote.");
-		}
-		if (!created) return fail("Couldn't get a free quote number. Try again.");
-		quoteId = created.id;
-		quoteNumber = created.quote_number;
-	}
-
-	// Version 1 holds the lines; a redraft replaces them
+	// Header, version 1 and its lines in one transaction (save_builder_quote), so a
+	// quote is never marked sent without its lines. A new quote takes the next free
+	// number for the day; 23505 means someone took it at the same moment.
 	const sentLine = send
 		? `Sent ${now.format("D MMM, HH:mm")} by ${actor.name}`
 		: `Draft by ${actor.name}`;
-	const { data: version, error: versionError } = await supabase
-		.from("quote_versions")
-		.upsert(
-			{ quote_id: quoteId, version_number: 1, sent_line: sentLine },
-			{ onConflict: "quote_id,version_number" },
-		)
-		.select("id")
-		.single();
-	if (versionError || !version) return fail(versionError?.message ?? "Could not save quote.");
-
-	const { error: clearError } = await supabase
-		.from("quote_lines")
-		.delete()
-		.eq("quote_version_id", version.id);
-	if (clearError) return fail(clearError.message);
-	const { error: linesError } = await supabase.from("quote_lines").insert(
-		lines.map((l, i) => ({
-			quote_version_id: version.id,
+	const rpcArgs = {
+		p_quote_number: input.quoteNumber,
+		p_fields: {
+			client_id: fields.client_id,
+			client_name: fields.client_name,
+			items_summary: fields.items_summary,
+			currency: fields.currency,
+			exchange_rate: fields.exchange_rate,
+			vat_rate: fields.vat_rate,
+			deposit_rate: fields.deposit_rate,
+			total_ngn: fields.total_ngn,
+			valid_until: fields.valid_until,
+		},
+		p_lines: lines.map((l, i) => ({
 			name: l.name,
 			description: l.description,
 			quantity: l.qty,
-			unit_price: Math.round(l.unitPrice * 100) / 100,
+			unit_price: l.unitPrice,
 			sort_order: i,
 		})),
-	);
-	if (linesError) return fail(linesError.message);
+		p_sent_line: sentLine,
+		p_send: send,
+		p_actor_name: actor.name,
+	};
+
+	let saved: { id: string; quoteNumber: string } | null = null;
+	for (let attempt = 0; attempt < 5 && !saved; attempt++) {
+		const { data, error } = await supabase.rpc("save_builder_quote", {
+			...rpcArgs,
+			p_new_number: input.quoteNumber ? null : await getNextQuoteNumber(now),
+		});
+		if (data) saved = data as { id: string; quoteNumber: string };
+		else if (input.quoteNumber || error?.code !== "23505")
+			return fail(error?.message ?? "Could not save quote.");
+	}
+	if (!saved) return fail("Couldn't get a free quote number. Try again.");
+	const quoteId = saved.id;
+	const quoteNumber = saved.quoteNumber;
 
 	const what = send ? "Quote sent" : input.quoteNumber ? "Draft updated" : "Draft created";
 	const detail = [
 		`by ${actor.name}`,
-		formatNaira(pricing.total),
+		formatNaira(totalNgn),
 		pricing.discountPercent > 0
 			? pricing.isTradeDiscount
 				? `${pricing.discountPercent}% trade tier discount`
@@ -700,7 +688,8 @@ export async function saveBuilderQuoteAction(
 			const rawMessage =
 				input.delivery?.message?.trim() ||
 				fillMessageTemplate(company.sending.quoteEmail, templateValues);
-			const m = (n: number) => formatMoney(n, input.currency, rates.usdRate, rates.usdRounding);
+			const m = (n: number) =>
+				formatMoney(n, input.currency, rates.usdRate, rates.usdRounding);
 			const res = await sendEmail(
 				quoteClientEmail({
 					to: toEmail,
@@ -719,7 +708,7 @@ export async function saveBuilderQuoteAction(
 					subtotalFormatted: m(pricing.subtotal),
 					vatLabel: `VAT (${ratePercent(rates.vatRate)})`,
 					vatFormatted: m(pricing.vat),
-					totalFormatted: m(pricing.total),
+					totalFormatted: m(totalNgn),
 					depositLabel: `Deposit due (${ratePercent(rates.depositRate)})`,
 					depositFormatted: m(pricing.deposit),
 					company: company.details,
