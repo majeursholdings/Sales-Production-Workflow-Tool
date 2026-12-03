@@ -406,6 +406,93 @@ ${footer.length > 0 ? `<div style="margin-top:16px;font-size:12px;color:#6b6766"
 	};
 }
 
+export function purchaseOrderSupplierEmail({
+	to,
+	from,
+	replyTo,
+	cc,
+	poNumber,
+	supplierName,
+	contactName,
+	expectedLabel,
+	deliverTo,
+	paymentTerms,
+	note,
+	lines,
+	totalFormatted,
+	company,
+	signature,
+}: {
+	to: string;
+	from?: string;
+	replyTo?: string;
+	cc?: string[];
+	poNumber: string;
+	supplierName: string;
+	contactName?: string;
+	expectedLabel?: string;
+	deliverTo: string;
+	paymentTerms: string;
+	note?: string;
+	lines: { sku: string; name: string; qtyLabel: string; unitCostFormatted: string; totalFormatted: string }[];
+	totalFormatted: string;
+	company: CompanyDetails;
+	signature: string;
+}): Email {
+	const brand = company.tradingName || "Majeurs";
+	const footer = companyFooterLines(company);
+	const greeting = contactName?.trim() ? `Hello ${contactName.trim()},` : `Hello ${supplierName},`;
+
+	const itemsHtml = lines
+		.map(
+			(l) =>
+				`<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #e8e6e3"><span><strong>${escape(l.name)}</strong> (${escape(l.sku)}) × ${escape(l.qtyLabel)}<br><span style="font-size:12px;color:#6b6766">${escape(l.unitCostFormatted)} per unit</span></span><span style="white-space:nowrap;font-weight:bold">${escape(l.totalFormatted)}</span></div>`,
+		)
+		.join("");
+	const itemsText = lines
+		.map((l) => `- ${l.name} (${l.sku}) × ${l.qtyLabel} @ ${l.unitCostFormatted} = ${l.totalFormatted}`)
+		.join("\n");
+
+	const metaLines = [
+		expectedLabel ? `Expected delivery: ${expectedLabel}` : "",
+		deliverTo ? `Deliver to: ${deliverTo}` : "",
+		paymentTerms ? `Payment terms: ${paymentTerms}` : "",
+	].filter(Boolean);
+
+	const bodyHtml = `<p>${escape(greeting)}</p>
+<p>Please find our purchase order <strong>${escape(poNumber)}</strong> from ${escape(brand)} below.</p>
+<div style="margin:20px 0;padding:16px;background:#f9f8f6;border:1px solid #e8e6e3;border-radius:6px">
+${itemsHtml}
+<div style="display:flex;justify-content:space-between;font-weight:bold;padding-top:10px;margin-top:4px;font-size:15px"><span>Total</span><span>${escape(totalFormatted)}</span></div>
+</div>
+${metaLines.length > 0 ? `<p style="margin:16px 0">${metaLines.map(escape).join("<br>")}</p>` : ""}
+${note?.trim() ? `<div style="margin:16px 0;padding:12px 14px;background:#f9f8f6;border-left:3px solid ${GOLD};font-size:14px"><strong>Note:</strong><br>${escape(note.trim()).replace(/\n/g, "<br>")}</div>` : ""}
+<p>Please reply to confirm availability and delivery date.</p>
+${signature ? `<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e8e6e3;font-size:14px">${paragraphs(signature)}</div>` : ""}
+${footer.length > 0 ? `<div style="margin-top:16px;font-size:12px;color:#6b6766">${footer.map(escape).join("<br>")}</div>` : ""}`;
+
+	const textParts = [
+		greeting,
+		`Purchase Order ${poNumber} from ${brand}`,
+		`${itemsText}\nTotal: ${totalFormatted}`,
+		metaLines.join("\n"),
+		note?.trim() ? `Note: ${note.trim()}` : "",
+		"Please reply to confirm availability and delivery date.",
+		signature.trim(),
+		footer.join("\n"),
+	].filter(Boolean);
+
+	return {
+		to,
+		from,
+		replyTo,
+		cc: cc?.length ? cc : undefined,
+		subject: `${brand} Purchase Order ${poNumber}`,
+		html: layout(`Purchase Order ${escape(poNumber)}`, bodyHtml, brand),
+		text: textParts.join("\n\n"),
+	};
+}
+
 export function notificationEmail({
 	to,
 	from,

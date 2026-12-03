@@ -28,7 +28,7 @@ export async function downloadPurchaseOrderPdf(po: PurchaseOrder, supplier: Supp
 	);
 	doc.text(
 		[
-			supplier?.business ?? "Supplier",
+			supplier?.business ?? (po.supplierName || "Supplier"),
 			supplier?.contact ?? "",
 			supplier?.phone ?? "",
 			supplier?.email ?? "",

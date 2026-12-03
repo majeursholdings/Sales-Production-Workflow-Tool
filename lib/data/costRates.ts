@@ -111,6 +111,7 @@ export async function getCostItems(): Promise<CostItem[]> {
 	const user = await getCurrentUser();
 	if (
 		!hasPermission(user.roleKey, "costs.view_full") &&
+		!hasPermission(user.roleKey, "costs.view_materials") &&
 		!hasPermission(user.roleKey, "quotes.create")
 	) {
 		return [];

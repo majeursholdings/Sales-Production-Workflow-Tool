@@ -1,8 +1,14 @@
+import type { Metadata } from "next";
 import dayjs from "dayjs";
 import PurchaseOrdersPageView from "@/components/pages/purchaseOrders";
-import { getInventory, getPurchaseOrders, getSupplierCatalog } from "@/lib/data/procurement";
 import { getCompanyConfig } from "@/lib/data/companySettings";
+import { getInventory, getPurchaseOrders, getSupplierCatalog } from "@/lib/data/procurement";
+import { hasPermission } from "@/lib/roles";
 import { requireRouteAccess } from "@/lib/session";
+
+export const metadata: Metadata = {
+	title: "Purchase orders",
+};
 
 export default async function PurchaseOrdersPage() {
 	const user = await requireRouteAccess("/purchase-orders");
@@ -21,7 +27,9 @@ export default async function PurchaseOrdersPage() {
 			today={dayjs().format("YYYY-MM-DD")}
 			userName={user.name}
 			approvalLimit={poApprovalLimit}
+			canEdit={hasPermission(user.roleKey, "purchase_orders.edit")}
 			canApprove={user.roleKey === "md" || user.roleKey === "gm"}
+			addresses={settings.addresses}
 		/>
 	);
 }

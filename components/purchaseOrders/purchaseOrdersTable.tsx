@@ -1,12 +1,15 @@
 "use client";
 
-import { Eye } from "lucide-react";
+import dayjs from "dayjs";
+import { Eye, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/common/badge";
+import { LinkButton } from "@/components/common/buttons";
 import {
 	DataTable,
 	ExportMenu,
 	IconButton,
+	TableState,
 	TableToolbar,
 	exportRows,
 	useTableRows,
@@ -54,11 +57,12 @@ export function toPORows(orders: PurchaseOrder[], catalog: SupplierCatalog): POR
 				searchText: [
 					po.number,
 					supplierName,
+					po.jobCard ?? "",
 					...po.lines.map((l) => `${l.name} ${l.sku}`),
 				].join(" "),
 			};
 		})
-		.sort((a, b) => b.number.localeCompare(a.number));
+		.sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number));
 }
 
 /** The table's columns. `onOpen` opens an order's drawer. */
@@ -132,10 +136,12 @@ export function poColumns(onOpen: (row: PORow) => void): ColumnDef<PORow>[] {
 export default function PurchaseOrdersTable({
 	data,
 	today,
+	canEdit,
 	onOpen,
 }: {
 	data: PORow[];
 	today: string;
+	canEdit: boolean;
 	onOpen: (row: PORow) => void;
 }) {
 	const { rows, pagination } = useTableRows({
@@ -152,7 +158,7 @@ export default function PurchaseOrdersTable({
 
 	const exportColumns: ExportColumn<PORow>[] = [
 		{ header: "PO number", value: (po) => po.number },
-		{ header: "Date", value: (po) => new Date(po.date), kind: "date" },
+		{ header: "Date", value: (po) => dayjs(po.date).toDate(), kind: "date" },
 		{ header: "Raised by", value: (po) => po.raisedBy, skipInPdf: true },
 		{ header: "Supplier", value: (po) => po.supplierName },
 		{ header: "Items", value: (po) => po.items },
@@ -179,7 +185,29 @@ export default function PurchaseOrdersTable({
 			columns={poColumns(onOpen)}
 			rows={rows}
 			pagination={pagination}
-			emptyMessage="No purchase orders match. Try a PO number, supplier or part, or clear the filter."
+			emptyState={
+				data.length === 0 ? (
+					<TableState
+						kind="empty"
+						title="No purchase orders yet"
+						description="Raise a purchase order when you need to order materials from a supplier or restock inventory."
+						action={
+							canEdit ? (
+								<LinkButton variant="primary" href="/purchase-orders/new">
+									<Plus aria-hidden="true" />
+									New purchase order
+								</LinkButton>
+							) : undefined
+						}
+					/>
+				) : (
+					<TableState
+						kind="filtered"
+						title="No matching purchase orders"
+						description="Try a different PO number, supplier, job card, or part, or clear the status filter."
+					/>
+				)
+			}
 			toolbar={
 				<TableToolbar
 					search={{ placeholder: "PO number, supplier or part" }}

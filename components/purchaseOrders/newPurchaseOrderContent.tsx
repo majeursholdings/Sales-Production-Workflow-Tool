@@ -7,8 +7,9 @@ import dayjs from "dayjs";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
+import { createPurchaseOrdersAction } from "@/app/(dashboard)/purchase-orders/actions";
 import { Badge } from "@/components/common/badge";
-import { Button } from "@/components/common/buttons";
+import { Button, LinkButton } from "@/components/common/buttons";
 import { Card } from "@/components/common/card";
 import { ConfirmDialog } from "@/components/common/modal";
 import { FormField } from "@/components/forms";
@@ -16,6 +17,7 @@ import type { FormFieldConfig } from "@/components/forms/types";
 import PartThumb from "@/components/inventory/partThumb";
 import PageTitle from "@/components/layout/pageTitle";
 import { DataTable, IconButton, TableState, type ColumnDef } from "@/components/tables";
+import type { CompanyAddress } from "@/lib/companySettings";
 import {
 	availableOf,
 	costLabel,
@@ -24,20 +26,19 @@ import {
 	type Inventory,
 	type Part,
 } from "@/lib/inventory";
-import { createPurchaseOrdersAction } from "@/app/(dashboard)/purchase-orders/actions";
 import {
 	APPROVERS_BOTH,
 	PAYMENT_TERMS,
 	PICKUP,
-	deliverToOptions,
 	addWorkingDays,
+	deliverToOptions,
 	money,
 	needsApproval,
+	poDate,
 	skusOnOrder,
 	unitQty,
 	type PurchaseOrder,
 } from "@/lib/purchaseOrders";
-import type { CompanyAddress } from "@/lib/companySettings";
 import {
 	formatScore,
 	materialOf,
@@ -50,9 +51,19 @@ type Values = Record<string, string | boolean>;
 
 const qtyKey = (supplierId: string, sku: string) => `qty:${supplierId}:${sku}`;
 const costKey = (supplierId: string, sku: string) => `cost:${supplierId}:${sku}`;
-const whole = (v: unknown) => {
-	const n = Number(v);
-	return Number.isInteger(n) && n > 0 ? n : 0;
+
+const parsePositive = (v: unknown) => {
+	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	if (!cleaned) return 0;
+	const n = Number(cleaned);
+	return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const parseCost = (v: unknown) => {
+	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	if (!cleaned) return 0;
+	const n = Number(cleaned);
+	return Number.isFinite(n) && n >= 0 ? n : 0;
 };
 
 /** A line on the order, with what inventory knows about the part. */
@@ -72,6 +83,7 @@ export default function NewPurchaseOrderContent({
 	orders,
 	inventory,
 	catalog,
+	openJobCards,
 	today,
 	userName,
 	initialSupplierId,
@@ -81,6 +93,7 @@ export default function NewPurchaseOrderContent({
 	orders: PurchaseOrder[];
 	inventory: Inventory;
 	catalog: SupplierCatalog;
+	openJobCards: { number: string; client: string }[];
 	today: string;
 	userName: string;
 	/** From ?supplier=, e.g. when started from a supplier's page. */
@@ -94,7 +107,14 @@ export default function NewPurchaseOrderContent({
 	const shortfalls = shortfallsOf(inventory);
 	const suggested = suggestOrders(inventory, catalog);
 	const onOrder = skusOnOrder(orders);
-	const jobs = [...new Map(shortfalls.map((s) => [s.jobCard, s.client]))];
+
+	// Merge open job cards from Postgres with any job cards referenced on shortfalls
+	const jobMap = new Map<string, string>();
+	for (const jc of openJobCards) jobMap.set(jc.number, jc.client);
+	for (const s of shortfalls) {
+		if (!jobMap.has(s.jobCard)) jobMap.set(s.jobCard, s.client);
+	}
+	const jobs = [...jobMap.entries()];
 	const deliverTo = deliverToOptions(addresses);
 
 	/** What to order from a supplier by default: their parts that need ordering and aren't on an order yet. */
@@ -119,34 +139,66 @@ export default function NewPurchaseOrderContent({
 			"",
 	);
 	/** Which parts are on the order, per supplier: edits survive switching back and forth. */
-	const [skus, setSkus] = useState<Record<string, string[]>>(() => ({
-		[firstSupplier]: defaultsFor(firstSupplier).map((l) => l.sku),
-	}));
+	const [skus, setSkus] = useState<Record<string, string[]>>(() =>
+		firstSupplier ? { [firstSupplier]: defaultsFor(firstSupplier).map((l) => l.sku) } : {},
+	);
 	const [removing, setRemoving] = useState<string | null>(null);
+	const [submitting, setSubmitting] = useState(false);
 
-	const firstSkus = skus[firstSupplier] ?? [];
+	const firstSkus = firstSupplier ? (skus[firstSupplier] ?? []) : [];
 	const form = useForm<Values>({
 		mode: "onTouched",
 		defaultValues: {
 			supplierId: firstSupplier,
-			...Object.fromEntries(
-				defaultsFor(firstSupplier).flatMap((l) => [
-					[qtyKey(firstSupplier, l.sku), String(l.qty)],
-					[costKey(firstSupplier, l.sku), String(l.price)],
-				]),
-			),
-			expected: dayjs(addWorkingDays(today, leadFor(firstSupplier, firstSkus))).toISOString(),
+			...(firstSupplier
+				? Object.fromEntries(
+						defaultsFor(firstSupplier).flatMap((l) => [
+							[qtyKey(firstSupplier, l.sku), String(l.qty)],
+							[costKey(firstSupplier, l.sku), String(l.price)],
+						]),
+					)
+				: {}),
+			expected: dayjs(
+				addWorkingDays(today, firstSupplier ? leadFor(firstSupplier, firstSkus) : 5),
+			).toISOString(),
 			deliverTo: deliverTo[0],
 			job: jobFor(firstSkus),
 			terms: PAYMENT_TERMS[0],
 			note: "",
-			viaWhatsapp: true,
-			viaEmail: !!supplierOf(firstSupplier)?.email,
-			attachPhotos: true,
+			viaWhatsapp: Boolean(supplierOf(firstSupplier)?.phone),
+			viaEmail: Boolean(supplierOf(firstSupplier)?.email),
+			otherPartSku: "",
 		},
 	});
 	const { control, register, getValues, setValue, handleSubmit, formState } = form;
 	const values = useWatch({ control }) as Values;
+
+	if (catalog.suppliers.length === 0) {
+		return (
+			<>
+				<PageTitle
+					pageTitle="New purchase order"
+					pageDescription={`Draft · raised by ${userName}`}
+					breadcrumbs={[
+						{ label: "Purchase orders", href: "/purchase-orders" },
+						{ label: "New purchase order" },
+					]}
+				/>
+				<Card>
+					<TableState
+						kind="empty"
+						title="Add a supplier first"
+						description="You need at least one active supplier before raising a purchase order."
+						action={
+							<LinkButton variant="primary" href="/suppliers">
+								Go to Suppliers
+							</LinkButton>
+						}
+					/>
+				</Card>
+			</>
+		);
+	}
 
 	const supplierId = String(values.supplierId ?? firstSupplier);
 	const supplier = supplierOf(supplierId);
@@ -155,9 +207,12 @@ export default function NewPurchaseOrderContent({
 	const lead = leadFor(supplierId, lineSkus);
 	const pickup = values.deliverTo === PICKUP;
 
-	const priceOf = (sku: string) => supplier?.materials.find((m) => m.sku === sku)?.price ?? 0;
-	const qtyOf = (sku: string) => whole(values[qtyKey(supplierId, sku)]);
-	const costOf = (sku: string) => Number(values[costKey(supplierId, sku)] ?? 0) || 0;
+	const priceOf = (sku: string) =>
+		supplier?.materials.find((m) => m.sku === sku)?.price ??
+		inventory.parts.find((p) => p.sku === sku)?.unitCost ??
+		0;
+	const qtyOf = (sku: string) => parsePositive(values[qtyKey(supplierId, sku)]);
+	const costOf = (sku: string) => parseCost(values[costKey(supplierId, sku)]);
 	const total = lineSkus.reduce((sum, sku) => sum + qtyOf(sku) * costOf(sku), 0);
 	const approval = needsApproval(total, approvalLimit);
 
@@ -174,7 +229,12 @@ export default function NewPurchaseOrderContent({
 			short: shortfalls.filter((s) => s.sku === sku).reduce((n, s) => n + s.short, 0),
 		};
 	});
+
 	const addable = (supplier?.materials ?? []).filter((m) => !lineSkus.includes(m.sku));
+	const supplierSkuSet = new Set((supplier?.materials ?? []).map((m) => m.sku));
+	const otherInventoryParts = inventory.parts.filter(
+		(p) => !lineSkus.includes(p.sku) && !supplierSkuSet.has(p.sku),
+	);
 
 	/** Fills in a line's quantity and cost the first time it's on this supplier's order. */
 	const seed = (id: string, sku: string, qty: number, cost: number) => {
@@ -191,10 +251,13 @@ export default function NewPurchaseOrderContent({
 		}
 		setValue("expected", dayjs(addWorkingDays(today, leadFor(id, next))).toISOString());
 		setValue("job", jobFor(next));
-		setValue("viaEmail", !!supplierOf(id)?.email);
+		setValue("viaEmail", Boolean(supplierOf(id)?.email));
+		setValue("viaWhatsapp", Boolean(supplierOf(id)?.phone));
+		setValue("otherPartSku", "");
 	};
 
 	const addLine = (sku: string) => {
+		if (!sku || lineSkus.includes(sku)) return;
 		seed(
 			supplierId,
 			sku,
@@ -258,12 +321,15 @@ export default function NewPurchaseOrderContent({
 			cell: (r) => {
 				const key = qtyKey(supplierId, r.sku);
 				const qty = qtyOf(r.sku);
-				const step = (n: number) => setValue(key, String(n), { shouldValidate: true });
+				const step = (n: number) =>
+					setValue(key, String(Math.max(1, Math.round(n * 100) / 100)), {
+						shouldValidate: true,
+					});
 				return (
 					<span className="flex items-start gap-1">
 						<IconButton
 							aria-label={`Fewer ${r.name}`}
-							disabled={qty <= 1}
+							disabled={qty <= 1 || submitting}
 							onClick={() => step(qty - 1)}
 							className="mt-1"
 						>
@@ -275,15 +341,17 @@ export default function NewPurchaseOrderContent({
 								type: "text",
 								label: `${r.name} quantity`,
 								hideLabel: true,
-								inputMode: "numeric",
+								inputMode: "decimal",
 								className: "[&_input]:text-center",
 								validation: {
-									validate: (v: string) => whole(v) > 0 || "Enter a quantity",
+									validate: (v: string) =>
+										parsePositive(v) > 0 || "Enter a quantity",
 								},
 							})}
 						</span>
 						<IconButton
 							aria-label={`More ${r.name}`}
+							disabled={submitting}
 							onClick={() => step(qty + 1)}
 							className="mt-1"
 						>
@@ -308,7 +376,13 @@ export default function NewPurchaseOrderContent({
 					hideLabel: true,
 					currencySymbol: "₦",
 					className: "[&_input]:text-end",
-					validation: { validate: (v: string) => Number(v) > 0 || "Enter a cost" },
+					validation: {
+						validate: (v: string) => {
+							const cleaned = String(v ?? "").replace(/,/g, "").trim();
+							const n = Number(cleaned);
+							return (cleaned !== "" && Number.isFinite(n) && n >= 0) || "Enter a cost";
+						},
+					},
 				}),
 		},
 		{
@@ -330,6 +404,7 @@ export default function NewPurchaseOrderContent({
 					danger
 					aria-label={`Remove ${r.name}`}
 					title="Remove line"
+					disabled={submitting}
 					onClick={() => setRemoving(r.sku)}
 				>
 					<Trash2 aria-hidden="true" />
@@ -339,20 +414,28 @@ export default function NewPurchaseOrderContent({
 	];
 
 	const save = (send: boolean) => async (v: Values) => {
-		if (!supplier || rows.length === 0) return;
+		if (!supplier || rows.length === 0 || submitting) return;
+		setSubmitting(true);
 		const job = String(v.job ?? "");
+		const expectedIso = v.expected ? dayjs(String(v.expected)).format("YYYY-MM-DD") : null;
+		const wantEmail = send && Boolean(v.viaEmail) && Boolean(supplier.email);
+		const wantWhatsapp = send && Boolean(v.viaWhatsapp) && Boolean(supplier.phone);
+
+		const lineItems = rows.map((r) => ({
+			sku: r.sku,
+			name: r.name,
+			unit: r.unit,
+			ordered: qtyOf(r.sku),
+			unitCost: costOf(r.sku),
+		}));
+
 		const result = await createPurchaseOrdersAction([
 			{
 				supplierId,
-				lines: rows.map((r) => ({
-					sku: r.sku,
-					name: r.name,
-					unit: r.unit,
-					ordered: qtyOf(r.sku),
-					unitCost: costOf(r.sku),
-				})),
+				lines: lineItems,
 				send,
-				expected: send ? dayjs(String(v.expected)).format("YYYY-MM-DD") : null,
+				sendEmail: wantEmail,
+				expected: expectedIso,
 				jobCard: job || null,
 				client: jobs.find(([j]) => j === job)?.[1] ?? null,
 				deliverTo: String(v.deliverTo),
@@ -360,18 +443,54 @@ export default function NewPurchaseOrderContent({
 				note: String(v.note ?? "").trim(),
 			},
 		]);
+
+		setSubmitting(false);
+
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
 		}
-		const [{ number, status }] = result.data;
-		toast.success(
-			status === "draft"
-				? `Draft ${number} saved. It isn't sent until you press Send.`
-				: status === "approval"
-					? `Sent to ${APPROVERS_BOTH} for approval. ${supplier.business} gets it once approved.`
-					: `${number} marked as sent to ${supplier.business}. Accounting has a copy.`,
-		);
+
+		const [{ number, status, emailSent, emailError }] = result.data;
+
+		if (status === "sent" && wantWhatsapp) {
+			const digits = supplier.phone.replace(/\D/g, "");
+			if (digits) {
+				const summary = lineItems
+					.map((l) => `- ${l.name} × ${unitQty(l.ordered, l.unit)} (${money(l.ordered * l.unitCost)})`)
+					.join("\n");
+				const text = [
+					`Hello ${supplier.contact || supplier.business},`,
+					`Purchase Order ${number}:`,
+					summary,
+					`Total: ${money(total)}`,
+					expectedIso ? `Expected delivery: ${poDate(expectedIso)}` : "",
+					`Deliver to: ${String(v.deliverTo)}`,
+					`Payment terms: ${String(v.terms)}`,
+				]
+					.filter(Boolean)
+					.join("\n");
+				window.open(
+					`https://wa.me/${digits}?text=${encodeURIComponent(text)}`,
+					"_blank",
+					"noopener,noreferrer",
+				);
+			}
+		}
+
+		if (status === "draft") {
+			toast.success(`Draft ${number} saved. It isn't sent until you press Send.`);
+		} else if (status === "approval") {
+			toast.success(
+				`Sent to ${APPROVERS_BOTH} for approval. ${supplier.business} gets it once approved.`,
+			);
+		} else if (emailError) {
+			toast.warning(`${number} marked as sent, but the email failed: ${emailError}`);
+		} else if (emailSent) {
+			toast.success(`${number} emailed to ${supplier.business} (Accounting CC'd).`);
+		} else {
+			toast.success(`${number} marked as sent to ${supplier.business}. Accounting notified.`);
+		}
 		router.push("/purchase-orders");
 	};
 
@@ -388,15 +507,22 @@ export default function NewPurchaseOrderContent({
 				]}
 				actions={
 					<>
-						<Button disabled={rows.length === 0} onClick={handleSubmit(save(false))}>
-							Save draft
+						<Button
+							disabled={rows.length === 0 || submitting}
+							onClick={handleSubmit(save(false))}
+						>
+							{submitting ? "Saving…" : "Save draft"}
 						</Button>
 						<Button
 							variant="primary"
-							disabled={rows.length === 0}
+							disabled={rows.length === 0 || submitting}
 							onClick={handleSubmit(save(true))}
 						>
-							{approval ? "Send for approval" : "Send to supplier"}
+							{submitting
+								? "Sending…"
+								: approval
+									? "Send for approval"
+									: "Send to supplier"}
 						</Button>
 					</>
 				}
@@ -432,7 +558,7 @@ export default function NewPurchaseOrderContent({
 								Supplies{" "}
 								{supplier.materials
 									.map((m) => materialOf(catalog, m.sku).name)
-									.join(", ") || "nothing in inventory yet"}
+									.join(", ") || "no linked parts yet — pick any inventory part below"}
 								.
 							</p>
 						)}
@@ -457,7 +583,7 @@ export default function NewPurchaseOrderContent({
 								<div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-4">
 									<h2 className="flex-1">What you&apos;re ordering</h2>
 									<span className="text-small text-fg-secondary">
-										Parts this supplier is linked to
+										Unit costs start from this supplier&apos;s last price
 									</span>
 								</div>
 							}
@@ -466,17 +592,30 @@ export default function NewPurchaseOrderContent({
 									kind="empty"
 									compact
 									title="No parts on this order yet"
-									description="Add one of this supplier's parts below."
+									description={
+										inventory.parts.length === 0
+											? "Add parts in Inventory before raising a purchase order."
+											: "Add one of this supplier's parts or pick any part from inventory below."
+									}
+									action={
+										inventory.parts.length === 0 ? (
+											<LinkButton size="sm" href="/inventory">
+												Go to Inventory
+											</LinkButton>
+										) : undefined
+									}
 								/>
 							}
 						/>
 						<div className="flex flex-wrap items-center gap-2">
-							<span className="flex-[1_1_200px] text-small text-fg-secondary">
-								Unit costs start from this supplier&apos;s last price.
-							</span>
 							{addable.map((m) => (
-								<Button key={m.sku} size="sm" onClick={() => addLine(m.sku)}>
-									<Plus />
+								<Button
+									key={m.sku}
+									size="sm"
+									disabled={submitting}
+									onClick={() => addLine(m.sku)}
+								>
+									<Plus aria-hidden="true" />
 									Add{" "}
 									{(
 										inventory.parts.find((p) => p.sku === m.sku)?.name ??
@@ -484,6 +623,26 @@ export default function NewPurchaseOrderContent({
 									).toLowerCase()}
 								</Button>
 							))}
+							{otherInventoryParts.length > 0 && (
+								<div className="min-w-60 flex-1 sm:max-w-xs">
+									{field({
+										name: "otherPartSku",
+										type: "combobox",
+										label: "Add another inventory part",
+										hideLabel: true,
+										placeholder: "Add another part from inventory…",
+										options: otherInventoryParts.map((p) => ({
+											value: p.sku,
+											label: `${p.name} (${p.sku})`,
+										})),
+										onValueChange: (sku) => {
+											if (!sku) return;
+											addLine(sku);
+											setValue("otherPartSku", "");
+										},
+									})}
+								</div>
+							)}
 						</div>
 					</div>
 
@@ -583,46 +742,39 @@ export default function NewPurchaseOrderContent({
 						<Card aria-labelledby={`${formId}-send`}>
 							<h2 id={`${formId}-send`}>Send to {supplier.business}</h2>
 							{field({
-								name: "viaWhatsapp",
-								type: "checkbox",
-								label: (
-									<span className="flex flex-col">
-										WhatsApp
-										<span className="text-small text-fg-secondary">
-											{supplier.phone} · PDF and a short message
-										</span>
-									</span>
-								),
-							})}
-							{field({
 								name: "viaEmail",
 								type: "checkbox",
-								disabled: !supplier.email,
+								disabled: !supplier.email || approval,
 								label: (
 									<span className="flex flex-col">
-										Email
+										Email purchase order
 										<span className="text-small text-fg-secondary">
-											{supplier.email || "No email on file"}
+											{supplier.email
+												? `${supplier.email} · Accounting is CC'd`
+												: "No email on file"}
 										</span>
 									</span>
 								),
 							})}
-							<hr className="border-line" />
 							{field({
-								name: "attachPhotos",
+								name: "viaWhatsapp",
 								type: "checkbox",
+								disabled: !supplier.phone || approval,
 								label: (
 									<span className="flex flex-col">
-										Attach part photos
+										Open WhatsApp message
 										<span className="text-small text-fg-secondary">
-											Each line on the PDF shows its photo, so the supplier
-											sends exactly the right item.
+											{supplier.phone
+												? `${supplier.phone} · opens with order summary`
+												: "No phone on file"}
 										</span>
 									</span>
 								),
 							})}
 							<p className="text-small text-fg-secondary">
-								Accounting gets a copy so they can plan the payment.
+								{approval
+									? "You can email or message the supplier once the MD or GM approves this order."
+									: "Accounting is notified automatically, and you can download the formatted PDF anytime from the order drawer."}
 							</p>
 						</Card>
 					)}
@@ -644,7 +796,7 @@ export default function NewPurchaseOrderContent({
 				>
 					{removingRow.short
 						? "This part is short for a confirmed job card. Removing it keeps it on the shortfall list."
-						: "You can add it again from this supplier's parts."}
+						: "You can add it again from the parts controls below."}
 				</ConfirmDialog>
 			)}
 		</>

@@ -365,3 +365,19 @@ export async function getPartOptions(): Promise<PartOption[]> {
 		available: Number(p.in_stock) - Number(p.reserved),
 	}));
 }
+
+/** Open job cards a purchase order can be linked to so arriving stock reserves for them. */
+export async function getOpenJobCardOptions(): Promise<{ number: string; client: string }[]> {
+	const supabase = await createClient();
+	const { data, error } = await supabase
+		.from("job_cards")
+		.select("number, client_name")
+		.eq("closed", false)
+		.order("due", { ascending: true })
+		.order("number", { ascending: false });
+	if (error) return [];
+	return (data ?? []).map((row) => ({
+		number: row.number as string,
+		client: row.client_name as string,
+	}));
+}

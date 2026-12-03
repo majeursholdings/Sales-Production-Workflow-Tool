@@ -53,7 +53,7 @@ export function shortfallSuggestions(
 					short: s.short,
 					qty: s.short + part.reorderLevel,
 					price: offer?.price ?? part.unitCost,
-					supplierId: part.supplierId,
+					supplierId: supplier ? part.supplierId : "",
 					supplierName: supplier?.business ?? "No supplier set",
 					supplierCount: offers.length,
 					score: scoreOf(offer?.ratings ?? null),
@@ -63,24 +63,30 @@ export function shortfallSuggestions(
 		});
 }
 
-/** The suggestions as one draft order per supplier. */
+/** The suggestions as one draft order per supplier (skipping parts without an active supplier). */
 export function suggestionGroups(suggestions: Suggestion[]): OrderGroup[] {
 	const groups = new Map<string, OrderGroup>();
 	for (const s of suggestions) {
+		if (!s.supplierId) continue;
 		const g = groups.get(s.supplierId) ?? {
 			supplierId: s.supplierId,
 			supplier: s.supplierName,
 			meta: "",
 			lines: [],
 		};
-		g.lines.push({
-			sku: s.sku,
-			name: s.name,
-			unit: s.unit,
-			why: "",
-			qty: s.qty,
-			price: s.price,
-		});
+		const existing = g.lines.find((l) => l.sku === s.sku);
+		if (existing) {
+			existing.qty += s.short;
+		} else {
+			g.lines.push({
+				sku: s.sku,
+				name: s.name,
+				unit: s.unit,
+				why: "",
+				qty: s.qty,
+				price: s.price,
+			});
+		}
 		groups.set(s.supplierId, g);
 	}
 	return [...groups.values()];
@@ -96,7 +102,7 @@ const columns: ColumnDef<Suggestion>[] = [
 				<span className="flex flex-col">
 					<strong className="text-fg">{s.name}</strong>
 					<span className="text-small text-fg-tertiary">
-						{s.sku} · {s.spec}
+						{[s.sku, s.spec].filter(Boolean).join(" · ")}
 					</span>
 				</span>
 			</span>
@@ -133,6 +139,16 @@ const columns: ColumnDef<Suggestion>[] = [
 		key: "supplier",
 		header: "Supplier",
 		cell: (s) => {
+			if (!s.supplierId) {
+				return (
+					<span className="flex min-w-48 flex-col">
+						<span className="font-bold text-danger-fg">No supplier set</span>
+						<span className="text-small text-fg-tertiary">
+							Set a supplier on <Link href="/inventory">Inventory</Link> first
+						</span>
+					</span>
+				);
+			}
 			const weak = s.score !== null && s.score < 3;
 			return (
 				<span className="flex min-w-48 flex-col">
@@ -171,13 +187,20 @@ const columns: ColumnDef<Suggestion>[] = [
 /** "Suggested from the shortfall list": parts confirmed job cards need, ready to turn into drafts. */
 export default function ShortfallSuggestions({
 	suggestions,
+	canEdit,
+	creating,
 	onCreate,
 }: {
 	suggestions: Suggestion[];
+	canEdit: boolean;
+	creating: boolean;
 	onCreate: () => void;
 }) {
-	const draftCount = new Set(suggestions.map((s) => s.supplierId)).size;
-	const onlySupplier = suggestions.filter((s) => s.supplierCount <= 1);
+	const draftCount = new Set(
+		suggestions.filter((s) => s.supplierId).map((s) => s.supplierId),
+	).size;
+	const onlySupplier = suggestions.filter((s) => s.supplierId && s.supplierCount <= 1);
+	const missingSupplierCount = suggestions.filter((s) => !s.supplierId).length;
 
 	return (
 		<section aria-labelledby="suggest-title" className="flex flex-col gap-3">
@@ -194,14 +217,24 @@ export default function ShortfallSuggestions({
 								part&apos;s reorder level.
 							</p>
 						</div>
-						<Button variant="primary" onClick={onCreate}>
-							Create {draftCount} draft order{draftCount === 1 ? "" : "s"}
-						</Button>
+						{canEdit && (
+							<Button
+								variant="primary"
+								disabled={creating || draftCount === 0}
+								onClick={onCreate}
+							>
+								{creating
+									? "Creating…"
+									: `Create ${draftCount} draft order${draftCount === 1 ? "" : "s"}`}
+							</Button>
+						)}
 					</div>
 				}
 			/>
 			<p className="text-small text-fg-secondary">
 				Each part is ordered from its preferred supplier.
+				{missingSupplierCount > 0 &&
+					` ${missingSupplierCount} ${missingSupplierCount === 1 ? "part has" : "parts have"} no supplier set yet and won't be included until assigned.`}
 				{onlySupplier.map((s) => (
 					<span key={s.id}>
 						{" "}

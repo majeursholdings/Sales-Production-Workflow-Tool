@@ -1,6 +1,7 @@
 import dayjs from "dayjs";
 import { cacheLife, cacheTag } from "next/cache";
 import { CACHE_TAGS } from "@/lib/cacheTags";
+import { DISCOUNT_WHO, parseTradeTiers } from "@/lib/companySettings";
 import { getPricingRulesRow } from "@/lib/data/companySettings";
 import type { MarkupCategory, PricingChange, PricingRule } from "@/lib/pricing";
 import { DEPOSIT_RATE, MAX_GENERAL_DISCOUNT, USD_RATE, VALID_DAYS } from "@/lib/quoteBuilder";
@@ -77,30 +78,45 @@ export async function getPricingRules(): Promise<PricingRule[]> {
 	const depositRate = Number(data.deposit_rate ?? DEPOSIT_RATE);
 	const validDays = Number(data.quote_validity_days ?? VALID_DAYS);
 	const maxDiscount = Number(data.max_general_discount_percent ?? MAX_GENERAL_DISCOUNT);
-	const tradeTiers = data.trade_tiers_label ?? "5 / 10 / 20%";
 	const usdRate = Number(data.usd_exchange_rate ?? USD_RATE);
 
+	const tiers = parseTradeTiers(data.trade_tiers);
+	const tradeTiersValue =
+		tiers.length > 0
+			? `${tiers.map((t) => t.discountPercent).join(" / ")}%`
+			: (data.trade_tiers_label ?? "5 / 10 / 20%");
+
+	const discountWhoLabel =
+		DISCOUNT_WHO.find((w) => w.value === data.general_discount_who)?.label ??
+		"Customer care and sales";
+
+	const usdSetAt = data.usd_rate_set_at ? dayjs(data.usd_rate_set_at) : null;
+	const usdWho =
+		data.usd_rate_set_by_label && usdSetAt?.isValid()
+			? `Updated by ${data.usd_rate_set_by_label} · ${usdSetAt.format("D MMM")}`
+			: "Accounting, MD and GM";
+
 	return [
-		{ label: "VAT", who: "Set by Accounting", value: `${Number((vatRate * 100).toFixed(2))}%` },
+		{ label: "VAT", who: "MD and GM only", value: `${Number((vatRate * 100).toFixed(2))}%` },
 		{
 			label: "Deposit to confirm",
-			who: "Accounting, MD and GM",
-			value: `${Math.round(depositRate * 100)}%`,
+			who: "MD and GM only",
+			value: `${Number((depositRate * 100).toFixed(2))}%`,
 		},
-		{ label: "Quote validity", who: "MD or GM only", value: `${validDays} days` },
+		{ label: "Quote validity", who: "MD and GM only", value: `${validDays} days` },
 		{
 			label: "General discount",
-			who: "Most staff can give; not for trade clients",
+			who: `${discountWhoLabel}; not for trade clients`,
 			value: `Up to ${maxDiscount}%`,
 		},
 		{
 			label: "Trade tiers",
-			who: "Paid in the last 365 days since joining",
-			value: tradeTiers,
+			who: "Pre-VAT spend in the last 365 days",
+			value: tradeTiersValue,
 		},
 		{
 			label: "USD rate",
-			who: "Set daily by Accounting",
+			who: usdWho,
 			value: `₦${usdRate.toLocaleString("en-NG")} / $`,
 		},
 	];

@@ -22,5 +22,7 @@ export type CostItem = {
 	amount: number;
 };
 
+export const CHARGED_PER_OPTIONS = ["Per piece", "Per project", "Per trip", "Per visit"] as const;
+
 /** How many production hours a 3-seater sofa takes, for the overhead example. */
 export const SOFA_HOURS = 41;
