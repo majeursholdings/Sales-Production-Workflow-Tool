@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import dayjs from "dayjs";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/common/buttons";
@@ -7,9 +8,29 @@ import MainForm from "@/components/forms";
 import { validators } from "@/components/forms/form.validators";
 import type { FormFieldConfig } from "@/components/forms/types";
 import { formatNaira } from "@/lib/currency";
+import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/lib/invoices";
 
-type PaymentValues = { amount: string; date: string; reference: string };
-export type PaymentInput = { amount: number; date: string; reference: string };
+type PaymentValues = {
+	amount: string;
+	date: string;
+	method: PaymentMethod;
+	reference: string;
+};
+export type PaymentInput = {
+	amount: number;
+	date: string;
+	method: PaymentMethod;
+	reference: string;
+};
+
+const parseAmount = (value: string) => {
+	const cleaned = String(value ?? "").replace(/[₦,\s]/g, "").trim();
+	if (!cleaned) return NaN;
+	return Math.round(Number(cleaned) * 100) / 100;
+};
+
+const formatEditableBalance = (balance: number) =>
+	balance.toFixed(2).replace(/\.00$/, "");
 
 /** The form for recording a payment against what's still owing, shown inside the Payments card. The amount starts as the full balance. */
 export default function RecordPaymentForm({
@@ -25,26 +46,35 @@ export default function RecordPaymentForm({
 	earliest: string;
 	onRecord: (values: PaymentInput) => Promise<void>;
 }) {
-	// The amount input takes whole naira, so a balance with kobo is entered rounded down
+	const [submitting, setSubmitting] = useState(false);
+	const initialAmount = formatEditableBalance(balance);
 	const methods = useForm<PaymentValues>({
 		mode: "onTouched",
-		defaultValues: { amount: String(Math.floor(balance)), date: today, reference: "" },
+		defaultValues: {
+			amount: initialAmount,
+			date: today,
+			method: "transfer",
+			reference: "",
+		},
 	});
-	const submitting = methods.formState.isSubmitting;
 
 	const fields: FormFieldConfig[] = [
 		{
 			name: "amount",
-			type: "amount",
-			label: "Amount received",
-			defaultValue: String(Math.floor(balance)),
+			type: "text",
+			label: "Amount received (₦)",
+			inputMode: "decimal",
+			defaultValue: initialAmount,
 			description: `Balance due is ${formatNaira(balance)}.`,
 			validation: {
 				validate: (value: string) => {
-					const amount = Number(value);
-					if (!(amount > 0)) return "Enter an amount greater than ₦0.";
-					if (amount > balance)
+					const amount = parseAmount(value);
+					if (!Number.isFinite(amount) || !(amount > 0)) {
+						return "Enter an amount greater than ₦0.";
+					}
+					if (amount > balance) {
 						return `That's more than the ${formatNaira(balance)} due.`;
+					}
 					return true;
 				},
 			},
@@ -59,10 +89,19 @@ export default function RecordPaymentForm({
 			validation: validators.required("Date received"),
 		},
 		{
+			name: "method",
+			type: "select",
+			label: "Payment method",
+			defaultValue: "transfer",
+			options: (Object.entries(PAYMENT_METHOD_LABELS) as [PaymentMethod, string][]).map(
+				([value, label]) => ({ value, label }),
+			),
+		},
+		{
 			name: "reference",
 			type: "text",
 			label: "Transfer reference",
-			placeholder: "From the bank alert",
+			placeholder: "From the bank alert or receipt",
 			validation: {
 				validate: (v: string) => v.trim().length > 0 || "Enter the transfer reference.",
 			},
@@ -77,24 +116,31 @@ export default function RecordPaymentForm({
 			<MainForm<PaymentValues>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				hideRequiredMarks
 				requireValidToSubmit={false}
-				onSubmit={(values) =>
-					onRecord({
-						amount: Number(values.amount),
-						// the date input hands back an ISO timestamp once changed
-						date: dayjs(values.date).format("YYYY-MM-DD"),
-						reference: values.reference.trim(),
-					})
-				}
-				renderFooter={() => (
+				onSubmit={async (values) => {
+					setSubmitting(true);
+					try {
+						await onRecord({
+							amount: parseAmount(values.amount),
+							// the date input hands back an ISO timestamp once changed
+							date: dayjs(values.date).format("YYYY-MM-DD"),
+							method: values.method,
+							reference: values.reference.trim(),
+						});
+					} finally {
+						setSubmitting(false);
+					}
+				}}
+				renderFooter={({ isLoading }) => (
 					<Button
 						type="submit"
 						variant="primary"
 						className="w-full"
-						disabled={submitting}
+						disabled={isLoading}
 					>
-						{submitting ? "Recording…" : "Record payment"}
+						{isLoading ? "Recording…" : "Record payment"}
 					</Button>
 				)}
 			/>

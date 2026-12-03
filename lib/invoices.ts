@@ -12,10 +12,18 @@ export const INVOICE_STATUS: Record<InvoiceStatus, { label: string; tone: BadgeV
 };
 
 export type PaymentKind = "deposit" | "balance" | "part";
+export type PaymentMethod = "transfer" | "cash" | "pos";
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+	transfer: "Bank transfer",
+	cash: "Cash",
+	pos: "POS / card",
+};
 
 export type InvoicePayment = {
 	id: string;
 	kind: PaymentKind;
+	method: PaymentMethod;
 	label: string;
 	/** ISO date the money landed. */
 	date: string;
@@ -57,6 +65,8 @@ export type InvoiceDetail = {
 	quotePreparedBy: string;
 	/** Share of the total taken as the deposit. */
 	depositRate: number;
+	/** Linked production job card for the same quote, if started. */
+	jobCard: { number: string; closed: boolean } | null;
 };
 
 export const paidOf = (invoice: Invoice) => invoice.payments.reduce((sum, p) => sum + p.amount, 0);

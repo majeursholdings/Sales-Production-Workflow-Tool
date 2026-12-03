@@ -10,13 +10,23 @@ import { getInvoiceDetail } from "@/lib/data/invoices";
 import { formatSender, sendEmail } from "@/lib/email/mailer";
 import { invoiceClientEmail } from "@/lib/email/templates";
 import { balanceOf } from "@/lib/invoices";
+import { notifyRoles } from "@/lib/notifications";
 import { getProfileSettings } from "@/lib/profileSettings";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
+const MAX_MONEY = 1_000_000_000_000;
+
 const paymentSchema = z.object({
-	amount: z.number().positive("Enter an amount greater than ₦0."),
-	reference: z.string().trim().min(1, "Enter the transfer reference."),
+	amount: z
+		.number()
+		.positive("Enter an amount greater than ₦0.")
+		.max(MAX_MONEY, "Amount is too large."),
+	reference: z
+		.string()
+		.trim()
+		.min(1, "Enter the transfer reference.")
+		.max(120, "Reference is too long."),
 	date: z
 		.string()
 		.regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date the payment landed.")
@@ -33,7 +43,8 @@ export async function recordInvoicePaymentAction(
 	if (!actor) return fail("You don't have permission to record payments.");
 	const parsed = paymentSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid payment.");
-	const { amount, reference, date, method } = parsed.data;
+	const amount = Math.round(parsed.data.amount * 100) / 100;
+	const { reference, date, method } = parsed.data;
 
 	const supabase = await createClient();
 	const { data, error } = await supabase.rpc("record_invoice_payment", {
@@ -47,6 +58,13 @@ export async function recordInvoicePaymentAction(
 	if (error) return fail(error.message);
 	const balance = Number(data);
 
+	const { data: inv } = await supabase
+		.from("invoices")
+		.select("bill_to_name")
+		.eq("number", invoiceNumber)
+		.maybeSingle();
+	const clientName = (inv?.bill_to_name as string) || "Client";
+
 	await supabase.from("audit_logs").insert({
 		actor_id: actor.id,
 		action: "invoice.payment_recorded",
@@ -55,9 +73,39 @@ export async function recordInvoicePaymentAction(
 		new_values: { amount, reference, date, method, balance },
 	});
 
+	if (balance === 0) {
+		await notifyRoles(
+			["production", "sales", "customer_care", "md", "gm"],
+			{
+				eventId: "invoice_paid_in_full",
+				title: `Invoice ${invoiceNumber} paid in full`,
+				body: `${clientName}'s balance (${formatNaira(amount)}, ref ${reference}) was recorded by ${actor.name}. Order is cleared for delivery.`,
+				href: `/invoices/${encodeURIComponent(invoiceNumber)}`,
+				entityType: "invoice",
+				entityId: invoiceNumber,
+			},
+			actor.id,
+		);
+	} else {
+		await notifyRoles(
+			["sales", "customer_care", "md", "gm"],
+			{
+				eventId: "invoice_part_payment",
+				title: `Payment recorded on ${invoiceNumber}`,
+				body: `${formatNaira(amount)} received from ${clientName} (ref ${reference}). Balance remaining: ${formatNaira(balance)}.`,
+				href: `/invoices/${encodeURIComponent(invoiceNumber)}`,
+				entityType: "invoice",
+				entityId: invoiceNumber,
+			},
+			actor.id,
+		);
+	}
+
 	revalidatePath("/invoices", "layout");
 	revalidatePath("/finance");
 	revalidatePath("/clients");
+	revalidatePath("/work-orders", "layout");
+	revalidatePath("/quotes", "layout");
 	revalidatePath("/");
 	return { ok: true, data: { balance } };
 }

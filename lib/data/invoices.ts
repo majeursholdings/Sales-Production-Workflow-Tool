@@ -4,15 +4,17 @@ import {
 	type InvoiceDetail,
 	type InvoicePayment,
 	type PaymentKind,
+	type PaymentMethod,
 } from "@/lib/invoices";
 import { createClient } from "@/utils/supabase/server";
 
 const INVOICE_COLUMNS =
-	"number, issued_at, bill_to_name, quote_number, quote_version, total, vat_rate, deposit_rate, created_by_name, created_by_role, invoice_payments(id, kind, amount, paid_on, reference, recorded_by_name, created_at)";
+	"number, issued_at, bill_to_name, quote_number, quote_version, total, vat_rate, deposit_rate, created_by_name, created_by_role, invoice_payments(id, kind, method, amount, paid_on, reference, recorded_by_name, created_at)";
 
 type PaymentRow = {
 	id: string;
 	kind: PaymentKind;
+	method: PaymentMethod;
 	amount: number | string;
 	paid_on: string;
 	reference: string;
@@ -37,6 +39,7 @@ type InvoiceRowDb = {
 const toPayment = (row: PaymentRow, depositRate: number): InvoicePayment => ({
 	id: row.id,
 	kind: row.kind,
+	method: row.method ?? "transfer",
 	label: paymentLabel(row.kind, depositRate),
 	date: row.paid_on,
 	recordedBy: row.recorded_by_name || "Staff",
@@ -94,7 +97,7 @@ export async function getInvoiceDetail(number: string): Promise<InvoiceDetail | 
 	const { data, error } = await supabase
 		.from("invoices")
 		.select(
-			`${INVOICE_COLUMNS}, bill_to_address, bill_to_email, vat_rate, subtotal, quotes(created_by_name), invoice_lines(name, description, quantity, unit_price, sort_order)`,
+			`${INVOICE_COLUMNS}, quote_id, bill_to_address, bill_to_email, subtotal, quotes(created_by_name), invoice_lines(name, description, quantity, unit_price, sort_order)`,
 		)
 		.eq("number", number)
 		.maybeSingle();
@@ -102,9 +105,9 @@ export async function getInvoiceDetail(number: string): Promise<InvoiceDetail | 
 	if (!data) return null;
 
 	const row = data as unknown as InvoiceRowDb & {
+		quote_id: string | null;
 		bill_to_address: string;
 		bill_to_email: string;
-		vat_rate: number | string;
 		subtotal: number | string;
 		quotes: { created_by_name: string } | null;
 		invoice_lines:
@@ -117,6 +120,18 @@ export async function getInvoiceDetail(number: string): Promise<InvoiceDetail | 
 			  }[]
 			| null;
 	};
+
+	let jobCard: { number: string; closed: boolean } | null = null;
+	if (row.quote_id) {
+		const { data: jc } = await supabase
+			.from("job_cards")
+			.select("number, closed")
+			.eq("quote_id", row.quote_id)
+			.maybeSingle();
+		if (jc) {
+			jobCard = { number: jc.number as string, closed: Boolean(jc.closed) };
+		}
+	}
 
 	return {
 		invoice: toInvoice(row),
@@ -133,5 +148,6 @@ export async function getInvoiceDetail(number: string): Promise<InvoiceDetail | 
 		vatRate: Number(row.vat_rate),
 		quotePreparedBy: row.quotes?.created_by_name ?? "",
 		depositRate: Number(row.deposit_rate),
+		jobCard,
 	};
 }

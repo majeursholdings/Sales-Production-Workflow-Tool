@@ -3,7 +3,7 @@
 import { useTransition } from "react";
 import Link from "next/link";
 import dayjs from "dayjs";
-import { Download, Send } from "lucide-react";
+import { Printer, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Card } from "@/components/common/card";
 import { Badge } from "@/components/common/badge";
@@ -17,6 +17,7 @@ import {
 } from "@/app/(dashboard)/invoices/actions";
 import {
 	INVOICE_STATUS,
+	PAYMENT_METHOD_LABELS,
 	balanceOf,
 	issuedLabel,
 	statusOf,
@@ -29,6 +30,7 @@ import RecordPaymentForm, { type PaymentInput } from "./recordPaymentForm";
 const initialsOf = (name: string) =>
 	name
 		.split(/\s+/)
+		.filter(Boolean)
 		.map((w) => w[0])
 		.join("")
 		.slice(0, 2)
@@ -39,6 +41,7 @@ export default function InvoiceDetailView({
 	others,
 	canRecordPayment,
 	canSendInvoice,
+	canOpenWorkOrders,
 	today,
 	company,
 	bank,
@@ -49,6 +52,7 @@ export default function InvoiceDetailView({
 	others: { id: string; client: string; status: "part" | "paid" }[];
 	canRecordPayment: boolean;
 	canSendInvoice: boolean;
+	canOpenWorkOrders: boolean;
 	/** YYYY-MM-DD, the latest date a payment can be recorded for. */
 	today: string;
 	company: CompanyDetails;
@@ -56,7 +60,7 @@ export default function InvoiceDetailView({
 	footer: string;
 }) {
 	const [sending, startSending] = useTransition();
-	const { invoice, billTo } = detail;
+	const { invoice, billTo, jobCard } = detail;
 	const { payments } = invoice;
 	const balance = balanceOf(invoice);
 	const status = INVOICE_STATUS[statusOf(invoice)];
@@ -91,42 +95,45 @@ export default function InvoiceDetailView({
 
 	return (
 		<PageWrapper>
-			<PageTitle
-				breadcrumbs={[{ label: "Invoices", href: "/invoices" }, { label: invoice.id }]}
-				pageTitle={invoice.client}
-				badge={{ label: status.label, variant: status.tone }}
-				pageDescription={[
-					invoice.id,
-					`Created by ${invoice.createdBy} (${invoice.createdByRole}), ${issuedLabel(invoice)}`,
-					`From quote ${invoice.quoteNumber} v${invoice.quoteVersion}`,
-				]
-					.filter(Boolean)
-					.join(" · ")}
-				actions={
-					<>
-						<Button disabled title="PDF export isn't built yet">
-							<Download />
-							Download PDF
-						</Button>
-						<Button
-							disabled={!canSendInvoice || !billTo.email || sending}
-							title={
-								!billTo.email
-									? "This client has no email address"
-									: !canSendInvoice
-										? "You don't have permission to email invoices"
-										: `Email ${invoice.id} to ${billTo.email}`
-							}
-							onClick={sendInvoice}
-						>
-							<Send />
-							{sending ? "Sending…" : "Email to client"}
-						</Button>
-					</>
-				}
-			/>
+			<div className="print:hidden">
+				<PageTitle
+					breadcrumbs={[{ label: "Invoices", href: "/invoices" }, { label: invoice.id }]}
+					pageTitle={invoice.client}
+					badge={{ label: status.label, variant: status.tone }}
+					pageDescription={[
+						invoice.id,
+						`Created by ${invoice.createdBy} (${invoice.createdByRole}), ${issuedLabel(invoice)}`,
+						`From quote ${invoice.quoteNumber} v${invoice.quoteVersion}`,
+					]
+						.filter(Boolean)
+						.join(" · ")}
+					actions={
+						<>
+							<Button onClick={() => window.print()}>
+								<Printer />
+								Print / Save PDF
+							</Button>
+							<Button
+								variant="primary"
+								disabled={!canSendInvoice || !billTo.email || sending}
+								title={
+									!billTo.email
+										? "This client has no email address"
+										: !canSendInvoice
+											? "You don't have permission to email invoices"
+											: `Email ${invoice.id} to ${billTo.email}`
+								}
+								onClick={sendInvoice}
+							>
+								<Send />
+								{sending ? "Sending…" : "Email to client"}
+							</Button>
+						</>
+					}
+				/>
+			</div>
 
-			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start print:block">
 				<div className="min-w-0">
 					<InvoiceDocument
 						detail={detail}
@@ -137,7 +144,10 @@ export default function InvoiceDetailView({
 					/>
 				</div>
 
-				<aside aria-label="Invoice summary" className="flex min-w-0 flex-col gap-6">
+				<aside
+					aria-label="Invoice summary"
+					className="flex min-w-0 flex-col gap-6 print:hidden"
+				>
 					<Card aria-labelledby="details-title">
 						<h2 id="details-title">Details</h2>
 						<dl className="flex flex-col gap-3 text-body">
@@ -157,6 +167,17 @@ export default function InvoiceDetailView({
 									{invoice.quoteNumber} v{invoice.quoteVersion}
 								</Link>
 							</Detail>
+							{jobCard && (
+								<Detail label="Job card">
+									{canOpenWorkOrders ? (
+										<Link href={`/work-orders/${jobCard.number}`}>
+											{jobCard.number}
+										</Link>
+									) : (
+										jobCard.number
+									)}
+								</Detail>
+							)}
 							{detail.quotePreparedBy && (
 								<Detail label="Quote prepared by">{detail.quotePreparedBy}</Detail>
 							)}
@@ -174,9 +195,14 @@ export default function InvoiceDetailView({
 									<span className="flex flex-col">
 										<strong className="text-fg">{p.label}</strong>
 										<span className="text-small text-fg-tertiary">
-											{dayjs(p.date).format("D MMM YYYY")}
-											{p.reference && ` · ref ${p.reference}`} · recorded by{" "}
-											{p.recordedBy}
+											{[
+												dayjs(p.date).format("D MMM YYYY"),
+												PAYMENT_METHOD_LABELS[p.method],
+												p.reference ? `ref ${p.reference}` : null,
+												`recorded by ${p.recordedBy}`,
+											]
+												.filter(Boolean)
+												.join(" · ")}
 										</span>
 									</span>
 									<strong className="whitespace-nowrap text-fg tabular">
@@ -214,7 +240,17 @@ export default function InvoiceDetailView({
 								className="rounded-md border border-success-line bg-success-subtle px-4 py-3 text-body text-fg"
 							>
 								<strong>Paid in full.</strong> Production can release the order for
-								delivery.
+								delivery
+								{jobCard && canOpenWorkOrders && (
+									<>
+										{" "}
+										on{" "}
+										<Link href={`/work-orders/${jobCard.number}`}>
+											{jobCard.number}
+										</Link>
+									</>
+								)}
+								.
 							</div>
 						)}
 					</Card>

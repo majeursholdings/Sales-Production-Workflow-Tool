@@ -19,10 +19,9 @@ import {
 	shortDate,
 	type JobCard,
 } from "@/lib/jobCards";
-import { notifyUser } from "@/lib/notifications";
+import { notifyRoles as sendRoleNotifications } from "@/lib/notifications";
 import type { AppRole } from "@/lib/roles";
 import { isValidStorageUrl } from "@/lib/storage";
-import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const NO_ACCESS = "You don't have permission to change job cards.";
@@ -60,33 +59,11 @@ async function notifyRoles(
 	},
 	excludeUserId: string,
 ) {
-	if (!hasAdminClient() || roles.length === 0) return;
-	try {
-		const admin = createAdminClient();
-		const { data } = await admin
-			.from("profiles")
-			.select("id")
-			.in("role", roles)
-			.eq("is_active", true);
-		const recipients = (data ?? [])
-			.map((row) => row.id as string)
-			.filter((id) => id !== excludeUserId);
-		await Promise.all(
-			recipients.map((userId) =>
-				notifyUser({
-					userId,
-					eventId: payload.eventId,
-					title: payload.title,
-					body: payload.body,
-					href: payload.href,
-					entityType: "job_card",
-					entityId: payload.entityId,
-				}),
-			),
-		);
-	} catch (err) {
-		console.error("Failed to notify roles for job card event", err);
-	}
+	await sendRoleNotifications(
+		roles,
+		{ ...payload, entityType: "job_card" },
+		excludeUserId,
+	);
 }
 
 async function openCard(number: string): Promise<JobCard | string> {

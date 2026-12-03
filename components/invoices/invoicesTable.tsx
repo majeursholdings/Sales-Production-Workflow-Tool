@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dayjs from "dayjs";
 import { Eye } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -21,7 +22,7 @@ import { INVOICE_STATUS, type InvoiceRow, type InvoiceStatus } from "@/lib/invoi
 
 const exportColumns: ExportColumn<InvoiceRow>[] = [
 	{ header: "Invoice number", value: (r) => r.id },
-	{ header: "Issued", value: (r) => r.issuedLabel },
+	{ header: "Issued", value: (r) => dayjs(r.issuedAt).toDate(), kind: "date" },
 	{ header: "Client", value: (r) => r.client },
 	{ header: "Quote", value: (r) => `${r.quoteNumber} v${r.quoteVersion}` },
 	{ header: "Total (₦)", value: (r) => r.total, kind: "money" },
@@ -102,7 +103,7 @@ export default function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) 
 	const exportInvoices = async (format: ExportFormat) => {
 		await exportRows(invoices, exportColumns, {
 			format,
-			filename: `invoices-${new Date().toISOString().slice(0, 10)}`,
+			filename: `invoices-${dayjs().format("YYYY-MM-DD")}`,
 			title: "Invoices",
 		});
 		toast.success(`Exported ${invoices.length} invoices.`);
@@ -122,7 +123,13 @@ export default function InvoicesTable({ invoices }: { invoices: InvoiceRow[] }) 
 						title="No invoices yet"
 						description="An invoice is created when Accounting records the deposit on a sent quote."
 					/>
-				) : undefined
+				) : (
+					<TableState
+						kind="filtered"
+						title="No matching invoices"
+						description="Try a different client, invoice or quote number, or clear the status filter."
+					/>
+				)
 			}
 			toolbar={
 				<TableToolbar

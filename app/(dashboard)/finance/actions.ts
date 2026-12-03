@@ -5,8 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
 import { CATEGORY_LABELS, RECORDABLE_CATEGORIES, naira, type FinanceCategory } from "@/lib/finance";
-import { notifyUser } from "@/lib/notifications";
-import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
+import { notifyRoles } from "@/lib/notifications";
 import { createClient } from "@/utils/supabase/server";
 
 const MAX_MONEY = 1_000_000_000_000;
@@ -44,33 +43,11 @@ async function notifyOwners(
 	payload: { eventId: string; title: string; body: string; entityId: string },
 	excludeUserId: string,
 ) {
-	if (!hasAdminClient()) return;
-	try {
-		const admin = createAdminClient();
-		const { data } = await admin
-			.from("profiles")
-			.select("id")
-			.in("role", ["md", "gm"])
-			.eq("is_active", true);
-		const recipients = (data ?? [])
-			.map((row) => row.id as string)
-			.filter((id) => id !== excludeUserId);
-		await Promise.all(
-			recipients.map((userId) =>
-				notifyUser({
-					userId,
-					eventId: payload.eventId,
-					title: payload.title,
-					body: payload.body,
-					href: "/finance",
-					entityType: "expense",
-					entityId: payload.entityId,
-				}),
-			),
-		);
-	} catch (err) {
-		console.error("Failed to notify owners for finance event", err);
-	}
+	await notifyRoles(
+		["md", "gm"],
+		{ ...payload, href: "/finance", entityType: "expense" },
+		excludeUserId,
+	);
 }
 
 /** Records a running cost (wages, rent, power, delivery, outsourced work, other). */

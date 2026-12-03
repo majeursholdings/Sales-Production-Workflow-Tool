@@ -5,22 +5,25 @@ import InvoiceDetailView from "@/components/invoices/invoiceDetailView";
 import { getCompanyConfig } from "@/lib/data/companySettings";
 import { getInvoiceDetail, getRecentOtherInvoices } from "@/lib/data/invoices";
 import { statusOf } from "@/lib/invoices";
-import { hasPermission } from "@/lib/roles";
+import { canAccessRoute, hasPermission } from "@/lib/roles";
 import { requireRouteAccess } from "@/lib/session";
 
 export async function generateMetadata({
 	params,
 }: PageProps<"/invoices/[invoiceId]">): Promise<Metadata> {
 	const { invoiceId } = await params;
-	return { title: `Invoice ${invoiceId}` };
+	const number = decodeURIComponent(invoiceId);
+	const detail = await getInvoiceDetail(number).catch(() => null);
+	return { title: detail ? `${detail.invoice.id} · ${detail.invoice.client}` : `Invoice ${number}` };
 }
 
 export default async function InvoicePage({ params }: PageProps<"/invoices/[invoiceId]">) {
 	const user = await requireRouteAccess("/invoices");
 	const { invoiceId } = await params;
+	const number = decodeURIComponent(invoiceId);
 	const [detail, recentOthers, settings] = await Promise.all([
-		getInvoiceDetail(invoiceId),
-		getRecentOtherInvoices(invoiceId, 8),
+		getInvoiceDetail(number),
+		getRecentOtherInvoices(number, 8),
 		getCompanyConfig(),
 	]);
 	if (!detail) notFound();
@@ -38,6 +41,7 @@ export default async function InvoicePage({ params }: PageProps<"/invoices/[invo
 			others={others}
 			canRecordPayment={hasPermission(user.roleKey, "invoices.edit")}
 			canSendInvoice={hasPermission(user.roleKey, "invoices.send")}
+			canOpenWorkOrders={canAccessRoute(user.roleKey, "/work-orders")}
 			today={dayjs().format("YYYY-MM-DD")}
 			company={settings.details}
 			bank={settings.bank}

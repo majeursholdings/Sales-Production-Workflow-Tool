@@ -4,6 +4,7 @@ import { getCompanyConfig } from "@/lib/data/companySettings";
 import { formatSender, sendEmail } from "@/lib/email/mailer";
 import { notificationEmail } from "@/lib/email/templates";
 import { resolveNotificationPrefs } from "@/lib/notificationPrefs";
+import type { AppRole } from "@/lib/roles";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 
 export type AppNotification = {
@@ -107,6 +108,31 @@ export async function notifyUser(payload: NotifyPayload): Promise<void> {
 		}
 	} catch (err) {
 		console.error("Notification delivery failed", err);
+	}
+}
+
+/**
+ * Delivers an in-app and/or email notification to every active user holding any
+ * of `roles` (looked up from `public.user_roles`), excluding `excludeUserId`.
+ */
+export async function notifyRoles(
+	roles: AppRole[],
+	payload: Omit<NotifyPayload, "userId">,
+	excludeUserId?: string,
+): Promise<void> {
+	if (!hasAdminClient() || roles.length === 0) return;
+	try {
+		const admin = createAdminClient();
+		const { data: roleRows } = await admin
+			.from("user_roles")
+			.select("user_id")
+			.in("role", roles);
+		const ids = [...new Set((roleRows ?? []).map((r) => r.user_id as string))].filter(
+			(uid) => uid !== excludeUserId,
+		);
+		await Promise.all(ids.map((userId) => notifyUser({ ...payload, userId })));
+	} catch (err) {
+		console.error("Role notification delivery failed", err);
 	}
 }
 

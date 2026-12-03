@@ -5,11 +5,10 @@ import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
 import { CACHE_TAGS } from "@/lib/cacheTags";
 import { categoryIdFor, type FurnitureCategory } from "@/lib/furnitureTypes";
-import { notifyUser } from "@/lib/notifications";
+import { notifyRoles as sendRoleNotifications } from "@/lib/notifications";
 import { hasPermission, type AppRole } from "@/lib/roles";
 import { isValidStorageUrl } from "@/lib/storage";
 import { removeStorageUrls } from "@/lib/storageServer";
-import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const NO_ACCESS = "You don't have permission to change furniture types.";
@@ -82,33 +81,11 @@ async function notifyRoles(
 	},
 	excludeUserId: string,
 ) {
-	if (!hasAdminClient() || roles.length === 0) return;
-	try {
-		const admin = createAdminClient();
-		const { data } = await admin
-			.from("profiles")
-			.select("id")
-			.in("role", roles)
-			.eq("is_active", true);
-		const recipients = (data ?? [])
-			.map((row) => row.id as string)
-			.filter((id) => id !== excludeUserId);
-		await Promise.all(
-			recipients.map((userId) =>
-				notifyUser({
-					userId,
-					eventId: payload.eventId,
-					title: payload.title,
-					body: payload.body,
-					href: payload.href,
-					entityType: "furniture_type",
-					entityId: payload.entityId,
-				}),
-			),
-		);
-	} catch (err) {
-		console.error("Failed to notify roles for furniture type event", err);
-	}
+	await sendRoleNotifications(
+		roles,
+		{ ...payload, entityType: "furniture_type" },
+		excludeUserId,
+	);
 }
 
 const friendly = (message: string) =>
