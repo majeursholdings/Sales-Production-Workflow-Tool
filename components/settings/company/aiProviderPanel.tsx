@@ -139,6 +139,7 @@ export default function AiProviderPanel({
 				"What the agent is and how careful it should be. The reply format is fixed by the app, so you don't need to describe it.",
 			validation: {
 				required: "Write the agent's prompt.",
+				minLength: { value: 40, message: "Write at least 40 characters for the prompt." },
 				maxLength: { value: AI_LIMITS.prompt, message: "Too long." },
 			},
 		},
@@ -174,6 +175,17 @@ export default function AiProviderPanel({
 			max: AI_LIMITS.maxOutputTokens.max,
 			className: "max-w-60",
 			description: "Raise it if replies get cut off on large pieces.",
+			validation: {
+				required: "Enter an output token limit.",
+				min: {
+					value: AI_LIMITS.maxOutputTokens.min,
+					message: `Must be at least ${AI_LIMITS.maxOutputTokens.min}.`,
+				},
+				max: {
+					value: AI_LIMITS.maxOutputTokens.max,
+					message: `Must be at most ${AI_LIMITS.maxOutputTokens.max}.`,
+				},
+			},
 		},
 	];
 

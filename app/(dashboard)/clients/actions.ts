@@ -26,7 +26,7 @@ async function clientEditor() {
 
 function revalidateClients() {
 	revalidatePath("/clients");
-	revalidatePath("/quotes/new");
+	revalidatePath("/quotes", "layout");
 	revalidatePath("/settings/trade");
 	revalidatePath("/work-orders", "layout");
 	revalidatePath("/");

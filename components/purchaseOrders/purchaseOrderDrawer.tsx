@@ -221,10 +221,12 @@ export default function PurchaseOrderDrawer({
 	});
 
 	const handleSaveDraft = handleSubmit(async (v) => {
+		if (busy) return;
 		await onSaveDraft(buildDraftPayload(v));
 	});
 
 	const handleSendDraft = handleSubmit(async (v) => {
+		if (busy) return;
 		if (formState.isDirty) {
 			const saved = await onSaveDraft(buildDraftPayload(v));
 			if (!saved) return;
@@ -594,6 +596,7 @@ export default function PurchaseOrderDrawer({
 					noValidate
 					aria-labelledby={`${formId}-title`}
 					onSubmit={handleSubmit(async (v) => {
+						if (busy) return;
 						const received = Object.fromEntries(
 							po.lines.map((l) => [l.sku, parseQty(v[nowKey(l.sku)]) || 0]),
 						);

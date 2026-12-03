@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
@@ -34,13 +34,15 @@ export default function ClientStep({
 	const { client: selected } = draft;
 	const [mode, setMode] = useState<Mode>("existing");
 	const [search, setSearch] = useState("");
-	const [adding, startAdding] = useTransition();
+	const [adding, setAdding] = useState(false);
 	const { save, saving } = useSaveQuote();
 	const blocked = cannotSave(draft);
 
 	// Saves a client added here to Clients, so the quote can point at them
-	const addClient = (client: Client) =>
-		startAdding(async () => {
+	const addClient = async (client: Client) => {
+		if (adding) return;
+		setAdding(true);
+		try {
 			const [first] = client.contact.split(" · ");
 			const phone = client.phone ?? (first && first !== client.email ? first : "");
 			const result = await createClientAction({
@@ -66,7 +68,10 @@ export default function ClientStep({
 			updateDraft({ client: result.data });
 			toast.success(`${result.data.name} added to Clients.`);
 			router.push("/quotes/new/items");
-		});
+		} finally {
+			setAdding(false);
+		}
+	};
 
 	const q = search.trim().toLowerCase();
 	const shown = q

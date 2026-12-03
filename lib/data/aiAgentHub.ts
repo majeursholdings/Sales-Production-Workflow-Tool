@@ -1,3 +1,4 @@
+import dayjs from "dayjs";
 import { isAiProvider } from "@/lib/aiProviders";
 import type { AgentAsset, AgentHubData, AgentRunRecord, LinkedCostRequest } from "@/lib/aiAgentHub";
 import type { DesignResult } from "@/lib/customDesign";
@@ -114,6 +115,9 @@ export async function getAiAgentHubData(): Promise<AgentHubData> {
 	}
 	if (requestsRes.error) {
 		throw new Error(`Couldn't load linked cost requests: ${requestsRes.error.message}`);
+	}
+	if (storageRes.error) {
+		console.error("Couldn't list cost-request storage assets:", storageRes.error.message);
 	}
 
 	const requestRows = (requestsRes.data ?? []) as unknown as CostRequestSummaryRow[];
@@ -342,6 +346,6 @@ export async function getAiAgentHubData(): Promise<AgentHubData> {
 		assets,
 		settings,
 		rules: company.agent,
-		now: new Date().toISOString(),
+		now: dayjs().toISOString(),
 	};
 }

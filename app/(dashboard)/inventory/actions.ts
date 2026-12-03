@@ -475,6 +475,9 @@ export async function importPriceListAction(
 export async function setPartArchivedAction(sku: string, archived: boolean): Promise<ActionResult> {
 	const actor = await userWith("materials.edit");
 	if (!actor) return fail(NO_ACCESS);
+	if (typeof sku !== "string" || !sku.trim() || sku.length > 100 || typeof archived !== "boolean") {
+		return fail("Invalid part.");
+	}
 
 	const supabase = await createClient();
 	const { data, error } = await supabase

@@ -445,6 +445,7 @@ export default function AssetsTab({
 				<ConfirmDialog
 					title="Delete unused asset?"
 					confirmLabel={deleting ? "Deleting…" : "Delete asset"}
+					busy={deleting}
 					onCancel={() => !deleting && setConfirmDelete(null)}
 					onConfirm={handleConfirmDelete}
 				>

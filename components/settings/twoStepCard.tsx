@@ -345,7 +345,8 @@ export default function TwoStepCard({
 								: "Remove email codes?"
 					}
 					confirmLabel={removingLast ? "Turn off" : "Remove"}
-					onCancel={() => setRemoving(null)}
+					busy={busy}
+					onCancel={() => !busy && setRemoving(null)}
 					onConfirm={remove}
 				>
 					{removingLast

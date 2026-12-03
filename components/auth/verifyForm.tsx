@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/common/buttons";
 import OtpInput from "@/components/forms/otpInput";
@@ -12,6 +12,7 @@ import {
 	type TwoStepMethods,
 	type VerifyMethod,
 } from "@/lib/auth";
+import { safeNextPath } from "@/lib/safeRedirect";
 import { AuthAlert, AuthHeading, AuthNote, TextButton } from "./authParts";
 
 const OTP_LENGTH = 6;
@@ -32,6 +33,8 @@ const methods: Record<VerifyMethod, { title: string; text: string; other: string
 /** The second sign-in step. `available` is what the person can use; it starts on the app if they have one. */
 export default function VerifyForm({ available }: { available: TwoStepMethods }) {
 	const router = useRouter();
+	const searchParams = useSearchParams();
+	const nextPath = safeNextPath(searchParams.get("next"));
 	const [method, setMethod] = useState<VerifyMethod>(
 		available.app || !available.email ? "app" : "email",
 	);
@@ -39,6 +42,7 @@ export default function VerifyForm({ available }: { available: TwoStepMethods })
 	const [trustDevice, setTrustDevice] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
+	const [actionBusy, setActionBusy] = useState(false);
 	const [resent, setResent] = useState(false);
 
 	const ready = code.length === OTP_LENGTH;
@@ -48,18 +52,24 @@ export default function VerifyForm({ available }: { available: TwoStepMethods })
 	const copy = methods[method];
 
 	const switchMethod = async (next: VerifyMethod) => {
+		if (pending || actionBusy) return;
 		setMethod(next);
 		setCode("");
 		setError(null);
 		setResent(false);
 		if (next === "email") {
+			setActionBusy(true);
 			const result = await sendVerificationCode();
+			setActionBusy(false);
 			if (!result.ok) setError(result.message);
 		}
 	};
 
 	const resend = async () => {
+		if (pending || actionBusy) return;
+		setActionBusy(true);
 		const result = await sendVerificationCode();
+		setActionBusy(false);
 		if (result.ok) {
 			setResent(true);
 			setError(null);
@@ -77,11 +87,13 @@ export default function VerifyForm({ available }: { available: TwoStepMethods })
 			setPending(false);
 			return;
 		}
-		router.push("/");
+		router.push(nextPath);
 		router.refresh();
 	};
 
 	const switchAccount = async () => {
+		if (pending || actionBusy) return;
+		setActionBusy(true);
 		await signOut();
 		router.push("/login");
 		router.refresh();
@@ -89,7 +101,11 @@ export default function VerifyForm({ available }: { available: TwoStepMethods })
 
 	return (
 		<>
-			<TextButton onClick={switchAccount} className="self-start text-small text-fg-secondary">
+			<TextButton
+				onClick={switchAccount}
+				disabled={pending || actionBusy}
+				className="self-start text-small text-fg-secondary"
+			>
 				← Use a different account
 			</TextButton>
 			<AuthHeading title={copy.title}>{copy.text}</AuthHeading>
@@ -136,7 +152,9 @@ export default function VerifyForm({ available }: { available: TwoStepMethods })
 			{method === "email" && (
 				<AuthNote>
 					Didn&apos;t get it? Check spam, or{" "}
-					<TextButton onClick={resend}>send a new code</TextButton>.
+					<TextButton onClick={resend} disabled={pending || actionBusy}>
+						send a new code
+					</TextButton>.
 					{resent && <span role="status"> New code sent.</span>}
 				</AuthNote>
 			)}
@@ -144,7 +162,11 @@ export default function VerifyForm({ available }: { available: TwoStepMethods })
 				<div className="flex flex-col gap-2 text-body">
 					<span className="text-small text-fg-tertiary">Other ways to sign in</span>
 					{otherMethods.map((key) => (
-						<TextButton key={key} onClick={() => switchMethod(key)}>
+						<TextButton
+							key={key}
+							onClick={() => switchMethod(key)}
+							disabled={pending || actionBusy}
+						>
 							{methods[key].other}
 						</TextButton>
 					))}

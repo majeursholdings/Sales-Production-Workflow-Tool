@@ -76,7 +76,8 @@ export function useSettingsSave() {
 		action: () => Promise<ActionResult<T>>,
 		success: string,
 		after?: (result: ActionResult<T> & { ok: true }) => void,
-	) =>
+	) => {
+		if (saving) return;
 		startTransition(async () => {
 			const res = await action();
 			if (res.ok) {
@@ -86,6 +87,7 @@ export function useSettingsSave() {
 				toast.error(res.message);
 			}
 		});
+	};
 	return { saving, save };
 }
 

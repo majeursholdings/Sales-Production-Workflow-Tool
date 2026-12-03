@@ -33,7 +33,7 @@ const factorIdSchema = z.string().uuid();
 async function settledSession() {
 	const session = await currentSession();
 	if (!session) return { ok: false as const, message: EXPIRED };
-	if (session.owed) return { ok: false as const, message: FINISH_FIRST };
+	if (session.owed || session.needsPassword) return { ok: false as const, message: FINISH_FIRST };
 	return { ok: true as const, session };
 }
 

@@ -21,6 +21,8 @@ import { requireRouteAccess } from "@/lib/session";
 import { createClient } from "@/utils/supabase/server";
 
 const MAX_MONEY = 1_000_000_000_000;
+const quoteNumberSchema = z.string().trim().min(1).max(64);
+const MAX_CC = 10;
 
 const recordDepositSchema = z.object({
 	quoteNumber: z.string().min(1),
@@ -150,10 +152,29 @@ export async function recordQuoteDepositAction(
 
 /** Resends the current version of a quote to the client's email address on file. */
 export async function resendQuoteEmailAction(
-	quoteNumber: string,
+	rawQuoteNumber: string,
 ): Promise<ActionResult<{ to: string }>> {
-	const actor = (await userWith("quotes.send_any")) ?? (await userWith("quotes.create"));
+	const sendAny = await userWith("quotes.send_any");
+	const actor = sendAny ?? (await userWith("quotes.create"));
 	if (!actor) return fail("You don't have permission to email quotes.");
+	const parsedNumber = quoteNumberSchema.safeParse(rawQuoteNumber);
+	if (!parsedNumber.success) return fail("Invalid quote number.");
+	const quoteNumber = parsedNumber.data;
+
+	// Sales and customer care may only resend their own quotes.
+	const ownerCheck = await createClient();
+	const { data: owned } = await ownerCheck
+		.from("quotes")
+		.select("created_by, status")
+		.eq("quote_number", quoteNumber)
+		.maybeSingle();
+	if (!owned) return fail("Quote not found.");
+	if (!sendAny && owned.created_by !== actor.id) {
+		return fail("You can only email quotes you created.");
+	}
+	if (owned.status === "draft") {
+		return fail("Send this draft from the quote builder first.");
+	}
 
 	const [detail, company, profile, baseUrl] = await Promise.all([
 		getQuoteDetail(quoteNumber),
@@ -317,18 +338,24 @@ export async function cancelQuoteAction(
 	return { ok: true };
 }
 
-export async function logQuoteFollowUpAction(quoteNumber: string): Promise<ActionResult> {
+export async function logQuoteFollowUpAction(rawQuoteNumber: string): Promise<ActionResult> {
 	const actor = await requireRouteAccess("/quotes");
+	const parsedNumber = quoteNumberSchema.safeParse(rawQuoteNumber);
+	if (!parsedNumber.success) return fail("Invalid quote number.");
+	const quoteNumber = parsedNumber.data;
 	const supabase = await createClient();
 
 	const { data: quote } = await supabase
 		.from("quotes")
-		.select("id")
+		.select("id, status")
 		.eq("quote_number", quoteNumber)
 		.maybeSingle();
 
 	if (!quote) {
 		return { ok: false, message: "Quote not found." };
+	}
+	if (quote.status !== "sent" && quote.status !== "expiring") {
+		return fail("Only sent quotes awaiting a deposit can be followed up.");
 	}
 
 	const { error } = await supabase.from("quote_activity").insert({
@@ -386,28 +413,43 @@ export async function deleteDraftQuoteAction(quoteNumber: string): Promise<Actio
 
 const builderSchema = z.object({
 	/** The saved quote's number when this draft was saved before. */
-	quoteNumber: z.string().min(1).nullable(),
+	quoteNumber: z.string().trim().min(1).max(64).nullable(),
 	clientId: z.string().uuid("Choose a client first."),
-	items: z.array(z.string().uuid()).min(1, "Add at least one furniture item."),
-	qty: z.record(z.string(), z.number().int().min(1)),
-	removedParts: z.array(z.string()),
-	hours: z.record(z.string(), z.number().min(0)),
-	projectCosts: z.array(
-		z.object({
-			id: z.string(),
-			name: z.string().trim().min(1),
-			type: z.enum(["Direct", "Indirect"]),
-			per: z.string(),
-			amount: z.number().nonnegative(),
-		}),
-	),
-	discount: z.number().min(0),
-	discountReason: z.string().trim().default(""),
+	items: z.array(z.string().uuid()).min(1, "Add at least one furniture item.").max(200),
+	qty: z.record(z.string().max(100), z.number().int().min(1).max(100_000)),
+	removedParts: z.array(z.string().max(200)).max(2000),
+	hours: z.record(z.string().max(200), z.number().min(0).max(100_000)),
+	projectCosts: z
+		.array(
+			z.object({
+				id: z.string().max(100),
+				name: z.string().trim().min(1).max(200),
+				type: z.enum(["Direct", "Indirect"]),
+				per: z.string().max(100),
+				amount: z.number().nonnegative().max(MAX_MONEY),
+			}),
+		)
+		.max(100),
+	discount: z.number().min(0).max(100),
+	discountReason: z.string().trim().max(500).default(""),
 	currency: z.enum(["NGN", "USD"]),
 	delivery: z
 		.object({
-			toEmail: z.string().trim().default(""),
-			cc: z.string().trim().default(""),
+			toEmail: z
+				.string()
+				.trim()
+				.max(254)
+				.refine((v) => !v || z.email().safeParse(v).success, "Enter a valid client email.")
+				.default(""),
+			cc: z
+				.string()
+				.trim()
+				.max(1000)
+				.refine(
+					(v) => v.split(/[,;]+/).filter((s) => s.trim()).length <= MAX_CC,
+					`You can copy at most ${MAX_CC} people.`,
+				)
+				.default(""),
 			message: z.string().trim().max(4000).default(""),
 		})
 		.optional(),
@@ -432,12 +474,15 @@ export type SavedBuilderQuote = {
  */
 export async function saveBuilderQuoteAction(
 	rawInput: BuilderQuoteInput,
-	send: boolean,
+	rawSend: boolean,
 ): Promise<{ ok: true; data: SavedBuilderQuote } | { ok: false; message: string }> {
 	const actor = await userWith("quotes.create");
 	if (!actor) return fail("You don't have permission to create quotes.");
 	const parsed = builderSchema.safeParse(rawInput);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid quote.");
+	const sendParsed = z.boolean().safeParse(rawSend);
+	if (!sendParsed.success) return fail("Invalid request.");
+	const send = sendParsed.data;
 	const input = parsed.data;
 
 	const supabase = await createClient();
@@ -508,17 +553,23 @@ export async function saveBuilderQuoteAction(
 	if (input.quoteNumber) {
 		const { data: existing, error } = await supabase
 			.from("quotes")
-			.select("id, status")
+			.select("id, status, created_by")
 			.eq("quote_number", input.quoteNumber)
 			.maybeSingle();
 		if (error) return fail(error.message);
 		if (!existing) return fail("The saved draft couldn't be found.");
 		if (existing.status !== "draft") return fail("This quote was already sent.");
-		const { error: updateError } = await supabase
+		if (existing.created_by && existing.created_by !== actor.id) {
+			return fail("You can only edit drafts you created.");
+		}
+		const { data: updatedRows, error: updateError } = await supabase
 			.from("quotes")
 			.update(fields)
-			.eq("id", existing.id);
+			.eq("id", existing.id)
+			.eq("status", "draft")
+			.select("id");
 		if (updateError) return fail(updateError.message);
+		if (!updatedRows?.length) return fail("This draft couldn't be updated. Refresh and try again.");
 		quoteId = existing.id;
 		quoteNumber = input.quoteNumber;
 	} else {
@@ -644,7 +695,8 @@ export async function saveBuilderQuoteAction(
 			const ccList = (input.delivery?.cc ?? "")
 				.split(/[,;]+/)
 				.map((s) => s.trim())
-				.filter((s) => s && z.email().safeParse(s).success);
+				.filter((s) => s && z.email().safeParse(s).success)
+				.slice(0, MAX_CC);
 			const rawMessage =
 				input.delivery?.message?.trim() ||
 				fillMessageTemplate(company.sending.quoteEmail, templateValues);

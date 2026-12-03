@@ -72,6 +72,7 @@ export default function QuoteDetailView({
 	const currentTotal = Math.round(subtotal(current.lines) * (1 + detail.vatRate) * 100) / 100;
 	const deposit = Math.round(currentTotal * depositRate * 100) / 100;
 
+	const [prevDetail, setPrevDetail] = useState(detail);
 	const [viewing, setViewing] = useState(current.n);
 	const [recorded, setRecorded] = useState(quote.status === "paid");
 	const [recordedAmount, setRecordedAmount] = useState<number>(deposit);
@@ -86,6 +87,15 @@ export default function QuoteDetailView({
 	const [submitting, setSubmitting] = useState(false);
 	const [resending, setResending] = useState(false);
 	const [extraActivity, setExtraActivity] = useState<QuoteDetail["activity"]>([]);
+
+	if (detail !== prevDetail) {
+		setPrevDetail(detail);
+		setViewing(current.n);
+		setRecorded(quote.status === "paid");
+		setInvoiceNumber(detail.invoiceNumber);
+		setCancelled(quote.status === "cancelled");
+		setExtraActivity([]);
+	}
 
 	const version = versions.find((v) => v.n === viewing) ?? current;
 	const isCurrent = version.n === current.n;

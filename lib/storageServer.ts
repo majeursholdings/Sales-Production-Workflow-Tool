@@ -8,6 +8,10 @@ import type { createClient } from "@/utils/supabase/server";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
 
+/** Roles whose routes show machine / job card photos, and cost request photos (mirrors ROUTE_ROLE_RULES). */
+const WORKSHOP_ROLES: readonly AppRole[] = ["md", "gm", "procurement", "production"];
+const COST_REQUEST_ROLES: readonly AppRole[] = ["md", "gm", "procurement", "sales", "customer_care"];
+
 /** Mirrors the `storage.objects` INSERT/DELETE RLS rules for fast server-side checks. */
 export function canUploadToFolder(role: AppRole, folder: StorageFolder): boolean {
 	switch (folder) {
@@ -41,21 +45,13 @@ export function canReadFromFolder(role: AppRole, folder: StorageFolder): boolean
 			return (
 				hasPermission(role, "materials.view") ||
 				hasPermission(role, "templates.view") ||
-				hasPermission(role, "work_orders.view") ||
 				hasPermission(role, "purchase_orders.view")
 			);
 		case "machines":
-			return (
-				hasPermission(role, "work_orders.view") || hasPermission(role, "materials.view")
-			);
 		case "job-cards":
-			return hasPermission(role, "work_orders.view");
+			return WORKSHOP_ROLES.includes(role);
 		case "cost-requests":
-			return (
-				hasPermission(role, "materials.view") ||
-				hasPermission(role, "quotes.create") ||
-				hasPermission(role, "quotes.view")
-			);
+			return COST_REQUEST_ROLES.includes(role);
 	}
 }
 

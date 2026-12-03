@@ -1,5 +1,6 @@
 "use server";
 
+import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -122,9 +123,6 @@ export async function saveAiSettingsAction(
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Check the form.");
 	const v = parsed.data;
 
-	const who = await confirmIdentity(proof);
-	if (!who.ok) return who;
-
 	const newKeys = AI_PROVIDERS.filter((p) => v.providers[p].apiKey);
 	if (newKeys.length && !canEncrypt()) {
 		return fail(
@@ -145,8 +143,11 @@ export async function saveAiSettingsAction(
 	const changes = describeChanges(before, v);
 	if (changes.length === 0) return fail("Nothing has changed.");
 
+	const who = await confirmIdentity(proof);
+	if (!who.ok) return who;
+
 	const admin = createAdminClient();
-	const now = new Date().toISOString();
+	const now = dayjs().toISOString();
 	const { error: settingsError } = await admin
 		.from("ai_agent_settings")
 		.update({
@@ -209,6 +210,7 @@ export async function saveAiSettingsAction(
 
 	revalidatePath("/settings", "layout");
 	revalidatePath("/furniture-types/custom-design");
+	revalidatePath("/ai-agent");
 	return { ok: true };
 }
 

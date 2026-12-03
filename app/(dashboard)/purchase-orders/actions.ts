@@ -40,7 +40,7 @@ const lineSchema = z.object({
 
 const orderSchema = z.object({
 	supplierId: z.string().trim().min(1, "Pick a supplier"),
-	lines: z.array(lineSchema).min(1, "Add at least one part"),
+	lines: z.array(lineSchema).min(1, "Add at least one part").max(200, "Too many lines on one order"),
 	/** Save as a draft, or send now (goes to approval when over the limit). */
 	send: z.boolean(),
 	/** When sending directly to the supplier, also email them (CCing Accounting). */
@@ -54,7 +54,7 @@ const orderSchema = z.object({
 });
 
 const updateDraftSchema = z.object({
-	lines: z.array(lineSchema).min(1, "Add at least one part"),
+	lines: z.array(lineSchema).min(1, "Add at least one part").max(200, "Too many lines on one order"),
 	expected: isoDate.nullable().default(null),
 	deliverTo: z.string().trim().min(1, "Pick where it goes"),
 	paymentTerms: z.string().trim().min(1, "Pick the payment terms"),
@@ -227,7 +227,7 @@ export async function createPurchaseOrdersAction(
 ): Promise<ActionResult<CreatedOrder[]>> {
 	const actor = await userWith("purchase_orders.edit");
 	if (!actor) return fail(NO_ACCESS);
-	const parsed = z.array(orderSchema).min(1).safeParse(raw);
+	const parsed = z.array(orderSchema).min(1).max(50).safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid order.");
 
 	const supabase = await createClient();
@@ -379,14 +379,20 @@ export async function createPurchaseOrdersAction(
 
 /** Updates a draft purchase order's lines and delivery terms before it is sent. */
 export async function updateDraftPurchaseOrderAction(
-	number: string,
+	rawNumber: string,
 	raw: UpdateDraftPurchaseOrder,
 ): Promise<ActionResult> {
 	const actor = await userWith("purchase_orders.edit");
 	if (!actor) return fail(NO_ACCESS);
+	const numParsed = z.string().trim().min(1).max(64).safeParse(rawNumber);
+	if (!numParsed.success) return fail("Invalid purchase order number.");
+	const number = numParsed.data;
 
 	const parsed = updateDraftSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid order details.");
+
+	const skus = parsed.data.lines.map((l) => l.sku);
+	if (new Set(skus).size !== skus.length) return fail("Each part can only appear once on an order.");
 
 	const supabase = await createClient();
 	const { data: po, error: poError } = await supabase
@@ -399,13 +405,22 @@ export async function updateDraftPurchaseOrderAction(
 	if (!po) return fail("Purchase order not found.");
 	if (po.status !== "draft") return fail("Only draft purchase orders can be edited.");
 
+	const { data: knownParts, error: partsError } = await supabase
+		.from("parts")
+		.select("sku")
+		.in("sku", skus);
+	if (partsError) return fail(partsError.message);
+	if ((knownParts ?? []).length !== skus.length) {
+		return fail("One of the parts on this order isn't in inventory.");
+	}
+
 	const normalizedLines = parsed.data.lines.map((l) => ({
 		...l,
 		ordered: round2(l.ordered),
 		unitCost: round2(l.unitCost),
 	}));
 
-	const { error: updateError } = await supabase
+	const { data: updatedPo, error: updateError } = await supabase
 		.from("purchase_orders")
 		.update({
 			expected: parsed.data.expected,
@@ -414,9 +429,11 @@ export async function updateDraftPurchaseOrderAction(
 			note: parsed.data.note,
 		})
 		.eq("number", number)
-		.eq("status", "draft");
+		.eq("status", "draft")
+		.select("number");
 
 	if (updateError) return fail(updateError.message);
+	if (!updatedPo?.length) return fail("This order is no longer a draft. Refresh and try again.");
 
 	// Update existing lines and delete any removed lines on this draft
 	const keepSkus = normalizedLines.map((l) => l.sku);

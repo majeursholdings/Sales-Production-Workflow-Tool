@@ -662,12 +662,23 @@ export async function rateSupplierMaterialAction(
 ): Promise<ActionResult> {
 	const actor = await userWith("materials.edit");
 	if (!actor) return fail(NO_ACCESS);
+	if (typeof id !== "string" || !id.trim() || typeof sku !== "string" || !sku.trim()) {
+		return fail("Invalid supplier or part.");
+	}
 	const parsed = ratingSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid rating.");
 	const d = parsed.data;
 	const price = round2(d.price);
 
 	const supabase = await createClient();
+	const { data: supplier } = await supabase
+		.from("suppliers")
+		.select("id")
+		.eq("id", id)
+		.eq("is_active", true)
+		.maybeSingle();
+	if (!supplier) return fail("Supplier not found.");
+
 	const { data: before } = await supabase
 		.from("supplier_materials")
 		.select("is_preferred")

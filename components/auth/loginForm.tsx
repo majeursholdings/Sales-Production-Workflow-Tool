@@ -7,6 +7,7 @@ import MainForm from "@/components/forms";
 import { validators } from "@/components/forms/form.validators";
 import type { FormFieldConfig } from "@/components/forms/types";
 import { sendVerificationCode, signIn } from "@/lib/auth";
+import { safeNextPath } from "@/lib/safeRedirect";
 import { AuthAlert, AuthHeading, AuthNote } from "./authParts";
 
 type LoginValues = { email: string; password: string; remember: boolean };
@@ -48,11 +49,6 @@ const fields: FormFieldConfig[] = [
 	},
 ];
 
-function safeNextPath(next: string | null): string {
-	if (!next || !next.startsWith("/") || next.startsWith("//")) return "/";
-	return next;
-}
-
 export default function LoginForm() {
 	const searchParams = useSearchParams();
 	const queryError = searchParams.get("error");
@@ -78,7 +74,13 @@ export default function LoginForm() {
 		}
 		// A full page load (not a client-side push) starts the browser's Supabase
 		// client fresh with the new session. Staying "pending" stops a second submit.
-		window.location.assign(result.requiresMfa ? "/verify" : nextPath);
+		window.location.assign(
+			result.requiresMfa
+				? nextPath === "/"
+					? "/verify"
+					: `/verify?next=${encodeURIComponent(nextPath)}`
+				: nextPath,
+		);
 	};
 
 	return (

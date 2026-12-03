@@ -111,6 +111,7 @@ export default function MainForm<T extends FieldValues = FieldValues>({
 		<FormProvider {...formMethods}>
 			<form
 				onSubmit={handleSubmit(async (values) => {
+					if (isLoading || formMethods.formState.isSubmitting) return;
 					await onSubmit(values);
 				})}
 				className={cn(
@@ -202,6 +203,19 @@ export type FormFieldProps<T extends FieldValues = FieldValues> = {
 	hideRequiredMark?: boolean;
 };
 
+function fieldErrorMessage(errors: FieldErrors, name: string): string | undefined {
+	let current: unknown = errors;
+	for (const part of name.split(".")) {
+		if (!current || typeof current !== "object") return undefined;
+		current = (current as Record<string, unknown>)[part];
+	}
+	if (current && typeof current === "object" && "message" in current) {
+		const msg = (current as { message?: unknown }).message;
+		return typeof msg === "string" ? msg : undefined;
+	}
+	return undefined;
+}
+
 export const FormField = <T extends FieldValues = FieldValues>({
 	field,
 	register,
@@ -211,7 +225,7 @@ export const FormField = <T extends FieldValues = FieldValues>({
 	errors,
 	hideRequiredMark = false,
 }: FormFieldProps<T>) => {
-	const error = errors[field.name as Path<T>]?.message as string | undefined;
+	const error = fieldErrorMessage(errors, field.name);
 	const fieldId = field.id ?? field.name;
 
 	const wrapper = (children: ReactNode) => {
@@ -1334,10 +1348,41 @@ export const DollarInput = <T extends FieldValues = FieldValues>({
 	);
 };
 
-// Amount — whole units only, shown with the currency symbol and thousands
-// separators as you type ("₦3,000"). The form value is the plain digit
-// string ("300000"), or "" when empty.
+// Amount — naira (and optional kobo up to 2 decimal places), shown with the
+// currency symbol and thousands separators as you type ("₦3,000.50"). The form
+// value is the plain numeric string ("3000.50"), or "" when empty.
 const MAX_AMOUNT_DIGITS = 12;
+
+function cleanAmountValue(raw: string): string {
+	const stripped = raw.replace(/[^0-9.]/g, "");
+	const dot = stripped.indexOf(".");
+	if (dot === -1) {
+		return stripped.replace(/^0+(?=\d)/, "").slice(0, MAX_AMOUNT_DIGITS);
+	}
+	const intPart = stripped
+		.slice(0, dot)
+		.replace(/^0+(?=\d)/, "")
+		.slice(0, MAX_AMOUNT_DIGITS);
+	const decPart = stripped
+		.slice(dot + 1)
+		.replace(/\./g, "")
+		.slice(0, 2);
+	return `${intPart || "0"}.${decPart}`;
+}
+
+function formatAmountDisplay(raw: string, symbol: string): string {
+	if (!raw) return "";
+	const dot = raw.indexOf(".");
+	if (dot === -1) {
+		const num = Number(raw);
+		return Number.isFinite(num) ? `${symbol}${num.toLocaleString("en-NG")}` : `${symbol}${raw}`;
+	}
+	const intPart = raw.slice(0, dot);
+	const decPart = raw.slice(dot + 1);
+	const num = Number(intPart || "0");
+	const formattedInt = Number.isFinite(num) ? num.toLocaleString("en-NG") : intPart;
+	return `${symbol}${formattedInt}.${decPart}`;
+}
 
 export const AmountInput = <T extends FieldValues = FieldValues>({
 	field,
@@ -1353,28 +1398,21 @@ export const AmountInput = <T extends FieldValues = FieldValues>({
 			defaultValue={(field.defaultValue ?? "") as PathValue<T, Path<T>>}
 			rules={selectRules<T>(field)}
 			render={({ field: ctrl }) => {
-				const digits = String(ctrl.value ?? "");
+				const raw = String(ctrl.value ?? "");
 				return (
 					<input
 						id={field.id ?? field.name}
 						ref={ctrl.ref}
 						name={ctrl.name}
 						type="text"
-						inputMode="numeric"
+						inputMode="decimal"
 						autoComplete="off"
 						placeholder={field.placeholder}
 						disabled={field.disabled}
 						aria-invalid={!!error || undefined}
 						aria-describedby={describedBy(field, error)}
-						value={digits ? `${symbol}${Number(digits).toLocaleString("en-NG")}` : ""}
-						onChange={(e) =>
-							ctrl.onChange(
-								e.target.value
-									.replace(/\D/g, "")
-									.replace(/^0+(?=\d)/, "")
-									.slice(0, MAX_AMOUNT_DIGITS),
-							)
-						}
+						value={formatAmountDisplay(raw, symbol)}
+						onChange={(e) => ctrl.onChange(cleanAmountValue(e.target.value))}
 						onBlur={ctrl.onBlur}
 						className={cn(inputClass(error), "tabular")}
 					/>

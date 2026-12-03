@@ -38,10 +38,20 @@ export default function AiAgentPageContent({
 	data: AgentHubData;
 	initialTab?: AgentHubTab;
 }) {
+	const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
 	const [tab, setTab] = useState<AgentHubTab>(initialTab);
+	if (initialTab !== prevInitialTab) {
+		setPrevInitialTab(initialTab);
+		setTab(initialTab);
+	}
 	const [range, setRange] = useState<AgentRangeKey>("30d");
 	const [provider, setProvider] = useState<AiProvider | "all">("all");
+	const [prevAssets, setPrevAssets] = useState(data.assets);
 	const [assets, setAssets] = useState(data.assets);
+	if (data.assets !== prevAssets) {
+		setPrevAssets(data.assets);
+		setAssets(data.assets);
+	}
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
 	const filteredRuns = useMemo(

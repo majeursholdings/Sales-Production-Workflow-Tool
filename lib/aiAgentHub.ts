@@ -276,7 +276,7 @@ function buildBuckets(
 } {
 	const now = dayjs(nowIso);
 	const grain: "day" | "week" = range === "7d" || range === "30d" ? "day" : "week";
-	const count = range === "7d" ? 7 : range === "30d" ? 14 : 12;
+	const count = range === "7d" ? 7 : range === "30d" ? 30 : 12;
 
 	const startUnit = grain === "day" ? "day" : "week";
 	const slots: {

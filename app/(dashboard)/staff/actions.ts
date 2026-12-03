@@ -349,8 +349,8 @@ export async function saveStaffMemberAction(
 			};
 		}
 
-		// Keep linked profile name & phone aligned when an already-linked staff record is edited
-		if (before.user_id) {
+		// Keep linked profile name & phone aligned when an owner (or the person themselves) edits it
+		if (before.user_id && (isOwnerAppRole(actor.roleKey) || before.user_id === actor.id)) {
 			await syncLinkedProfileContact({
 				userId: before.user_id as string,
 				title: input.title,

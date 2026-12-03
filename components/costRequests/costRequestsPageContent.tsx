@@ -125,7 +125,7 @@ export default function CostRequestsPageContent({
 	);
 
 	const approve = async (saveAsType: boolean) => {
-		if (!current || !canReview) return;
+		if (!current || !canReview || pending) return;
 		const keys = current.parts.flatMap((p) =>
 			["cost", "supplier", "lead", "category", "unit"].map((f) =>
 				fixKey(current.id, p.id, f),
@@ -150,7 +150,7 @@ export default function CostRequestsPageContent({
 
 	const ask = (text: string) =>
 		new Promise<boolean>((resolve) => {
-			if (!current) return resolve(false);
+			if (!current || pending) return resolve(false);
 			startTransition(async () => {
 				const result = await postCostRequestMessageAction(current.id, text);
 				if (!result.ok) {
@@ -168,7 +168,7 @@ export default function CostRequestsPageContent({
 
 	const decline = (reason: DeclineReason, alternative: string) =>
 		new Promise<boolean>((resolve) => {
-			if (!current || !canReview) return resolve(false);
+			if (!current || !canReview || pending) return resolve(false);
 			startTransition(async () => {
 				const result = await declineCostRequestAction(current.id, { reason, alternative });
 				if (!result.ok) {
@@ -181,7 +181,7 @@ export default function CostRequestsPageContent({
 		});
 
 	const reopen = () => {
-		if (!current || !canReview) return;
+		if (!current || !canReview || pending) return;
 		startTransition(async () => {
 			const result = await reopenCostRequestAction(current.id);
 			if (!result.ok) {

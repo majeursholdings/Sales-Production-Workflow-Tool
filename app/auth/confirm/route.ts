@@ -1,6 +1,8 @@
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { appUrl } from "@/lib/appUrl";
 import { afterLinkSignIn } from "@/lib/linkSignIn";
+import { safeNextPath } from "@/lib/safeRedirect";
 import { createClient } from "@/utils/supabase/server";
 
 const ALLOWED_OTP_TYPES = new Set<EmailOtpType>([
@@ -12,34 +14,16 @@ const ALLOWED_OTP_TYPES = new Set<EmailOtpType>([
 	"email",
 ]);
 
-function safeNextPath(next: string | null, fallback: string, origin: string): string {
-	if (
-		!next ||
-		!next.startsWith("/") ||
-		next.startsWith("//") ||
-		next.includes("\\") ||
-		/[\u0000-\u001f\u007f]/.test(next)
-	) {
-		return fallback;
-	}
-	try {
-		const resolved = new URL(next, origin);
-		if (resolved.origin !== origin) return fallback;
-		return `${resolved.pathname}${resolved.search}${resolved.hash}`;
-	} catch {
-		return fallback;
-	}
-}
-
 export async function GET(request: NextRequest) {
-	const { searchParams, origin } = request.nextUrl;
+	const { searchParams } = request.nextUrl;
+	const origin = await appUrl().catch(() => request.nextUrl.origin);
 	const tokenHash = searchParams.get("token_hash");
 	const type = searchParams.get("type");
 	const code = searchParams.get("code");
 
 	const defaultNext =
 		type === "recovery" || type === "invite" ? "/forgot-password?mode=reset" : "/";
-	const next = safeNextPath(searchParams.get("next"), defaultNext, origin);
+	const next = safeNextPath(searchParams.get("next"), defaultNext);
 
 	const supabase = await createClient();
 

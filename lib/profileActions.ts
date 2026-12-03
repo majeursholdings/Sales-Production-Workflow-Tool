@@ -151,5 +151,6 @@ export async function updateNotificationPrefs(prefs: NotificationPrefs): Promise
 		.update({ notification_prefs: clean })
 		.eq("id", user.id);
 	if (error) return { ok: false, message: error.message };
+	revalidatePath("/settings/notifications");
 	return { ok: true };
 }

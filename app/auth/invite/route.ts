@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { appUrl } from "@/lib/appUrl";
 import { inviteOwner } from "@/lib/invites";
 import { afterLinkSignIn } from "@/lib/linkSignIn";
 import { isAccountLocked } from "@/lib/loginLock";
@@ -12,7 +13,8 @@ import { createClient } from "@/utils/supabase/server";
  * their password.
  */
 export async function GET(request: NextRequest) {
-	const { origin, searchParams } = request.nextUrl;
+	const { searchParams } = request.nextUrl;
+	const origin = await appUrl().catch(() => request.nextUrl.origin);
 	const token = searchParams.get("token") ?? "";
 	const fail = NextResponse.redirect(`${origin}/login?error=invite_expired`);
 

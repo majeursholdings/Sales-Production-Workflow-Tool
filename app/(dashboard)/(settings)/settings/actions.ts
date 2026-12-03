@@ -686,7 +686,8 @@ const sendingSchema = z.object({
 });
 
 export async function saveSendingAction(raw: z.input<typeof sendingSchema>): Promise<ActionResult> {
-	const parsed = sendingSchema.safeParse({ ...raw, fromEmail: raw.fromEmail?.trim() });
+	const fromEmail = typeof raw?.fromEmail === "string" ? raw.fromEmail.trim() : raw?.fromEmail;
+	const parsed = sendingSchema.safeParse({ ...raw, fromEmail });
 	if (!parsed.success) return fail(firstIssue(parsed.error));
 	const v = parsed.data;
 	return saveCompanySection(

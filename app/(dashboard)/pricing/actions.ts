@@ -381,7 +381,7 @@ export async function removeMarkupCategoryAction(
 	id: string,
 ): Promise<ActionResult<{ historyEntry: PricingChange }>> {
 	const actor = await requirePermission("pricing_rules.edit");
-	const trimmed = id.trim();
+	const trimmed = typeof id === "string" ? id.trim().slice(0, 100) : "";
 	if (!trimmed) return { ok: false, message: "Invalid category ID." };
 
 	const supabase = await createClient();

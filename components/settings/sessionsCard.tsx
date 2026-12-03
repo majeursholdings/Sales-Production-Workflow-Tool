@@ -12,9 +12,13 @@ import { signOutOtherDevices } from "@/lib/securityActions";
 /** Where you're signed in. The auth service can only sign out the *other* sessions in one go, so that's what's offered. */
 export default function SessionsCard() {
 	const [confirming, setConfirming] = useState(false);
+	const [busy, setBusy] = useState(false);
 
 	const signOutOthers = async () => {
+		if (busy) return;
+		setBusy(true);
 		const result = await signOutOtherDevices();
+		setBusy(false);
 		setConfirming(false);
 		if (!result.ok) {
 			toast.error(result.message);
@@ -47,7 +51,8 @@ export default function SessionsCard() {
 				<ConfirmDialog
 					title="Sign out everywhere else?"
 					confirmLabel="Sign out"
-					onCancel={() => setConfirming(false)}
+					busy={busy}
+					onCancel={() => !busy && setConfirming(false)}
 					onConfirm={signOutOthers}
 				>
 					Every device except this one is signed out straight away and will need two-step

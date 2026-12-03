@@ -85,9 +85,20 @@ export async function notifyUser(payload: NotifyPayload): Promise<void> {
 		}
 
 		// Immediate email only when enabled for this event, not batched into daily summary,
-		// and not a duplicate of an alert already sent.
+		// and not a duplicate of an alert already sent (even when in-app alerts are off).
 		const toEmail = typeof profile.email === "string" ? profile.email.trim() : "";
-		if (choice.email && !prefs.dailySummary && toEmail && insertedNew) {
+		let canSendEmail = choice.email && !prefs.dailySummary && Boolean(toEmail) && insertedNew;
+		if (canSendEmail && !choice.app && payload.dedupeKey) {
+			const { data: claimed, error: claimError } = await admin.rpc("claim_email_send", {
+				p_email: toEmail.toLowerCase(),
+				p_purpose: `notif:${payload.dedupeKey}`,
+				p_seconds: 60 * 60 * 24 * 30,
+			});
+			if (!claimError && claimed !== true) {
+				canSendEmail = false;
+			}
+		}
+		if (canSendEmail) {
 			const [company, baseUrl] = await Promise.all([
 				getCompanyConfig().catch(() => null),
 				appUrl().catch(() => ""),

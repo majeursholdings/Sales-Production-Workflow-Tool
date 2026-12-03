@@ -41,7 +41,12 @@ export default function NotificationsFeed({
 	now: string;
 }) {
 	const router = useRouter();
+	const [prevInitial, setPrevInitial] = useState(initialItems);
 	const [items, setItems] = useState(initialItems);
+	if (initialItems !== prevInitial) {
+		setPrevInitial(initialItems);
+		setItems(initialItems);
+	}
 	const [filter, setFilter] = useState<Filter>("all");
 	const [busy, startTransition] = useTransition();
 
@@ -49,12 +54,13 @@ export default function NotificationsFeed({
 	const visible = filter === "unread" ? items.filter((n) => !n.readAt) : items;
 
 	const markRead = (id: string) => {
-		const readAt = new Date().toISOString();
+		const readAt = dayjs().toISOString();
 		setItems((prev) => prev.map((n) => (n.id === id ? { ...n, readAt } : n)));
 		startTransition(async () => {
 			const res = await markNotificationReadAction(id);
 			if (!res.ok) {
 				toast.error(res.message);
+				setItems(initialItems);
 				router.refresh();
 				return;
 			}
@@ -63,12 +69,13 @@ export default function NotificationsFeed({
 	};
 
 	const markAllRead = () => {
-		const readAt = new Date().toISOString();
+		const readAt = dayjs().toISOString();
 		setItems((prev) => prev.map((n) => (n.readAt ? n : { ...n, readAt })));
 		startTransition(async () => {
 			const res = await markAllNotificationsReadAction();
 			if (!res.ok) {
 				toast.error(res.message);
+				setItems(initialItems);
 				router.refresh();
 				return;
 			}
@@ -83,6 +90,7 @@ export default function NotificationsFeed({
 			const res = await deleteNotificationAction(id);
 			if (!res.ok) {
 				toast.error(res.message);
+				setItems(initialItems);
 				router.refresh();
 				return;
 			}

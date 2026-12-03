@@ -208,6 +208,7 @@ export default function TradePanel({
 					{!readOnly && (
 						<SaveRow
 							label="Save tiers"
+							saving={tierSave.saving}
 							extra={
 								<Button
 									onClick={() => {
@@ -234,6 +235,7 @@ export default function TradePanel({
 					rowPairs={[["maxPercent", "who"]]}
 					hideRequiredMarks
 					requireValidToSubmit={false}
+					isLoading={discountSave.saving}
 					onSubmit={(v) => {
 						const max = percentOf(v.maxPercent);
 						discountSave.save(

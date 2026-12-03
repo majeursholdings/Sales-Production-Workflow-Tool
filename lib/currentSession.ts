@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { TRUSTED_DEVICE_COOKIE } from "@/lib/sessionPolicy";
+import { TRUSTED_DEVICE_COOKIE, sessionExpiresAt } from "@/lib/sessionPolicy";
 import { sessionState } from "@/lib/twoStep";
 import { createClient } from "@/utils/supabase/server";
 
@@ -18,6 +18,9 @@ export async function currentSession() {
 	const user = userData.user;
 	const claims = claimsData?.claims;
 	if (!user?.email || !claims) return null;
+
+	const expiresAt = sessionExpiresAt(claims);
+	if (expiresAt !== null && Date.now() / 1000 >= expiresAt) return null;
 
 	const sessionId = typeof claims.session_id === "string" ? claims.session_id : undefined;
 	const state = await sessionState(supabase, {

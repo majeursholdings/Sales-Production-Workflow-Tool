@@ -734,7 +734,8 @@ export async function reservePartsAction(
 export async function pickPartAction(number: string, sku: string): Promise<ActionResult> {
 	const actor = await userWith("work_orders.edit_status");
 	if (!actor) return fail(NO_ACCESS);
-	if (!sku.trim()) return fail("Invalid part SKU.");
+	if (typeof sku !== "string" || !sku.trim() || sku.length > 100) return fail("Invalid part SKU.");
+	if (typeof number !== "string" || !number.trim()) return fail("Invalid job card.");
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
 	const supabase = await createClient();

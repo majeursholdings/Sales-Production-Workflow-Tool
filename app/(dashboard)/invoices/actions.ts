@@ -12,10 +12,12 @@ import { invoiceClientEmail } from "@/lib/email/templates";
 import { balanceOf } from "@/lib/invoices";
 import { notifyRoles } from "@/lib/notifications";
 import { getProfileSettings } from "@/lib/profileSettings";
+import { canAccessRoute } from "@/lib/roles";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const MAX_MONEY = 1_000_000_000_000;
+const invoiceNumberSchema = z.string().trim().min(1).max(64);
 
 const paymentSchema = z.object({
 	amount: z
@@ -36,11 +38,14 @@ const paymentSchema = z.object({
 
 /** Records a balance or part payment on an invoice. The database refuses anything over what's owed. */
 export async function recordInvoicePaymentAction(
-	invoiceNumber: string,
+	rawInvoiceNumber: string,
 	raw: z.input<typeof paymentSchema>,
 ): Promise<ActionResult<{ balance: number }>> {
 	const actor = await userWith("invoices.edit");
 	if (!actor) return fail("You don't have permission to record payments.");
+	const num = invoiceNumberSchema.safeParse(rawInvoiceNumber);
+	if (!num.success) return fail("Invalid invoice number.");
+	const invoiceNumber = num.data;
 	const parsed = paymentSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid payment.");
 	const amount = Math.round(parsed.data.amount * 100) / 100;
@@ -115,10 +120,16 @@ export async function recordInvoicePaymentAction(
  * Accounting CC toggle) and the sender's email signature from Settings → Profile.
  */
 export async function sendInvoiceEmailAction(
-	invoiceNumber: string,
+	rawInvoiceNumber: string,
 ): Promise<ActionResult<{ to: string; ccCount: number }>> {
 	const actor = await userWith("invoices.send");
-	if (!actor) return fail("You don't have permission to email invoices.");
+	// Only roles that can open Invoices (MD, GM, Accounting) may email them.
+	if (!actor || !canAccessRoute(actor.roleKey, "/invoices")) {
+		return fail("You don't have permission to email invoices.");
+	}
+	const num = invoiceNumberSchema.safeParse(rawInvoiceNumber);
+	if (!num.success) return fail("Invalid invoice number.");
+	const invoiceNumber = num.data;
 
 	const [detail, company, profile] = await Promise.all([
 		getInvoiceDetail(invoiceNumber),

@@ -64,15 +64,18 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
 		return new NextResponse("Not found", { status: 404 });
 	}
 
-	const fallbackMime = resolvePhotoType({ name: filename, type: "" })?.mime;
-	const contentType = blob.type || fallbackMime || "application/octet-stream";
+	// Only ever serve allow-listed raster image types inline; anything else downloads.
+	const fromName = resolvePhotoType({ name: filename, type: "" })?.mime;
+	const fromBlob = blob.type ? resolvePhotoType({ name: filename, type: blob.type })?.mime : undefined;
+	const safeMime = fromBlob && fromBlob === blob.type ? fromBlob : fromName;
 
 	return new NextResponse(blob, {
 		status: 200,
 		headers: {
-			"Content-Type": contentType,
-			"Content-Disposition": "inline",
+			"Content-Type": safeMime ?? "application/octet-stream",
+			"Content-Disposition": safeMime ? "inline" : "attachment",
 			"X-Content-Type-Options": "nosniff",
+			"Content-Security-Policy": "default-src 'none'; sandbox",
 			"Cache-Control": "private, max-age=3600",
 		},
 	});

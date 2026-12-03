@@ -58,6 +58,7 @@ export default function ForgotPasswordFlow() {
 	const isResetMode = searchParams.get("mode") === "reset" || Boolean(token);
 	const [sentTo, setSentTo] = useState<string | null>(null);
 	const [resent, setResent] = useState(false);
+	const [resending, setResending] = useState(false);
 	const [updated, setUpdated] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
@@ -72,8 +73,10 @@ export default function ForgotPasswordFlow() {
 	};
 
 	const resend = async () => {
-		if (!sentTo) return;
+		if (!sentTo || resending) return;
+		setResending(true);
 		const result = await requestPasswordReset(sentTo);
+		setResending(false);
 		if (result.ok) setResent(true);
 		else setError(result.message);
 	};
@@ -146,7 +149,9 @@ export default function ForgotPasswordFlow() {
 				{error && <AuthAlert>{error}</AuthAlert>}
 				<AuthNote>
 					Nothing after 5 minutes? Check spam, or{" "}
-					<TextButton onClick={resend}>send it again</TextButton>.
+					<TextButton onClick={resend} disabled={resending}>
+						{resending ? "sending…" : "send it again"}
+					</TextButton>.
 					{resent && <span role="status"> Sent again.</span>}
 				</AuthNote>
 				<BackLink href="/login">Back to sign in</BackLink>
