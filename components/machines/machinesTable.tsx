@@ -1,7 +1,8 @@
 "use client";
 
+import dayjs from "dayjs";
 import Link from "next/link";
-import { Eye } from "lucide-react";
+import { Eye, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
 	DataTable,
@@ -143,7 +144,7 @@ export default function MachinesTable({
 	const { rows, pagination } = useTableRows({
 		tableId: "machines",
 		data,
-		searchFields: ["name", "serialNumber"],
+		searchFields: ["name", "serialNumber", "location"],
 		filters: [{ paramKey: "condition", field: "status" }],
 		rowsPerPage: 10,
 	});
@@ -153,8 +154,16 @@ export default function MachinesTable({
 		{ header: "Serial number", value: (m) => m.serialNumber },
 		{ header: "Location", value: (m) => m.location },
 		{ header: "Condition", value: (m) => MACHINE_STATUS[m.status].label },
-		{ header: "Last maintenance", value: (m) => m.history[0]?.date, kind: "date" },
-		{ header: "Next service", value: (m) => m.nextService, kind: "date" },
+		{
+			header: "Last maintenance",
+			value: (m) => (m.history[0]?.date ? dayjs(m.history[0].date).toDate() : null),
+			kind: "date",
+		},
+		{
+			header: "Next service",
+			value: (m) => (m.nextService ? dayjs(m.nextService).toDate() : null),
+			kind: "date",
+		},
 		...(seesCost
 			? [
 					{
@@ -181,16 +190,26 @@ export default function MachinesTable({
 			columns={machineColumns(seesCost)}
 			rows={rows}
 			pagination={pagination}
-			emptyMessage="No machines match your search. Try a different name or serial number."
 			emptyState={
 				data.length === 0 ? (
 					<TableState
 						kind="empty"
 						title="No machines yet"
 						description="Add each workshop machine so job cards can log machine time against it and its servicing is tracked."
-						action={<Button onClick={onAdd}>Add machine</Button>}
+						action={
+							<Button variant="primary" onClick={onAdd}>
+								<Plus aria-hidden="true" />
+								Add machine
+							</Button>
+						}
 					/>
-				) : undefined
+				) : (
+					<TableState
+						kind="filtered"
+						title="No matching machines"
+						description="Try a different machine name, serial number, or location, or clear the condition filter."
+					/>
+				)
 			}
 			toolbar={
 				<TableToolbar

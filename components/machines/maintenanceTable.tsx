@@ -1,10 +1,12 @@
 "use client";
 
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Chip } from "@/components/common/badge";
+import { Button } from "@/components/common/buttons";
 import {
 	DataTable,
 	IconButton,
+	TableState,
 	TableToolbar,
 	useTableRows,
 	type ColumnDef,
@@ -115,12 +117,14 @@ export default function MaintenanceTable({
 	history,
 	canDelete,
 	permissionNote,
+	onLog,
 	onEdit,
 	onDelete,
 }: {
 	history: MaintenanceRecord[];
 	canDelete: boolean;
 	permissionNote: string;
+	onLog?: () => void;
 	onEdit: (record: MaintenanceRecord) => void;
 	onDelete: (record: MaintenanceRecord) => void;
 }) {
@@ -138,10 +142,28 @@ export default function MaintenanceTable({
 				columns={maintenanceColumns({ canDelete, onEdit, onDelete })}
 				rows={rows}
 				pagination={pagination}
-				emptyMessage={
-					history.length === 0
-						? "No maintenance logged yet. Use Log maintenance when the first job is done."
-						: "No maintenance of this type logged yet."
+				emptyState={
+					history.length === 0 ? (
+						<TableState
+							kind="empty"
+							title="No maintenance logged yet"
+							description="Log servicing, oil changes, repairs, or inspections as they happen so the machine's history stays up to date."
+							action={
+								onLog ? (
+									<Button variant="primary" size="sm" onClick={onLog}>
+										<Plus aria-hidden="true" />
+										Log maintenance
+									</Button>
+								) : undefined
+							}
+						/>
+					) : (
+						<TableState
+							kind="filtered"
+							title="No matching records"
+							description="No maintenance of this type has been logged yet."
+						/>
+					)
 				}
 				toolbar={
 					<TableToolbar

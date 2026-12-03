@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import dayjs from "dayjs";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -41,6 +42,12 @@ export type MaintenanceDraft = Pick<
 };
 
 const isoDay = (value: string) => dayjs(value).format("YYYY-MM-DD");
+const parseNonNegMoney = (v: unknown) => {
+	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	if (!cleaned) return NaN;
+	const n = Number(cleaned);
+	return Number.isFinite(n) && n >= 0 ? n : NaN;
+};
 
 /** Log maintenance for a machine, or edit an earlier record, with optional photos. */
 export default function LogMaintenanceDrawer({
@@ -59,6 +66,7 @@ export default function LogMaintenanceDrawer({
 	onSave: (draft: MaintenanceDraft) => void | Promise<void>;
 	onClose: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
 	const editing = !!record;
 	const outOfService = machine.condition === "out_of_service";
 	const initialPhotos: SavedFile[] = (record?.photos ?? []).map((url, i) => ({
@@ -102,11 +110,13 @@ export default function LogMaintenanceDrawer({
 			type: "amount",
 			label: "Cost",
 			description:
-				"Parts and labour. Use 0 if it cost nothing. Accounting records it as an expense.",
-			defaultValue: record ? String(record.cost) : "",
+				"Parts and labour. Use 0 if it cost nothing. Accounting is notified when cost is above ₦0.",
+			defaultValue: record ? String(record.cost) : "0",
 			validation: {
-				validate: (v: string) =>
-					(v ?? "").trim() !== "" || "Enter the cost. Use 0 if it cost nothing.",
+				validate: (v: string) => {
+					const n = parseNonNegMoney(v);
+					return !Number.isNaN(n) || "Enter 0 or a valid amount.";
+				},
 			},
 		},
 		...(editing
@@ -160,39 +170,50 @@ export default function LogMaintenanceDrawer({
 		<Drawer
 			title={editing ? "Edit maintenance" : "Log maintenance"}
 			description={machine.name}
-			onClose={onClose}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
 		>
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				rowPairs={[["date", "doneBy"]]}
 				hideRequiredMarks
 				requireValidToSubmit={false}
 				onSubmit={async (v) => {
-					const uploaded = await resolveUploadedPhotos("machines", v.photos);
-					if (!uploaded.ok) {
-						toast.error(uploaded.message);
-						return;
+					if (submitting) return;
+					setSubmitting(true);
+					try {
+						const uploaded = await resolveUploadedPhotos("machines", v.photos);
+						if (!uploaded.ok) {
+							toast.error(uploaded.message);
+							return;
+						}
+						await onSave({
+							type: v.type,
+							date: isoDay(v.date),
+							doneBy: v.doneBy.trim(),
+							cost: parseNonNegMoney(v.cost) || 0,
+							notes: v.notes?.trim() ?? "",
+							photos: uploaded.urls,
+							...(editing
+								? {}
+								: {
+										nextService: isoDay(v.nextService),
+										backInService: outOfService ? v.working : undefined,
+									}),
+						});
+					} finally {
+						setSubmitting(false);
 					}
-					await onSave({
-						type: v.type,
-						date: isoDay(v.date),
-						doneBy: v.doneBy.trim(),
-						cost: Number(v.cost) || 0,
-						notes: v.notes?.trim() ?? "",
-						photos: uploaded.urls,
-						...(editing
-							? {}
-							: {
-									nextService: isoDay(v.nextService),
-									backInService: outOfService ? v.working : undefined,
-								}),
-					});
 				}}
 				renderFooter={({ isLoading }) => (
 					<div className="flex flex-wrap items-center gap-3">
 						<span className="flex-1" />
-						<Button onClick={onClose}>Cancel</Button>
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
 						<Button type="submit" variant="primary" disabled={isLoading}>
 							{isLoading ? "Saving…" : editing ? "Save changes" : "Save to history"}
 						</Button>

@@ -84,7 +84,7 @@ export type Machine = {
 	hoursTotal: number;
 	hoursMonth: number;
 	/** The latest job card time logged on it, or null when it hasn't been used yet. */
-	lastUsed: { when: string; job: string } | null;
+	lastUsed: { when: string; job: string; jobNumber?: string } | null;
 	icon: MachineIcon;
 	photoUrl?: string;
 	/** Newest first. */

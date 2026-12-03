@@ -4,7 +4,14 @@ import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
-import { addressLine, countryName, type PostalAddress } from "@/lib/address";
+import {
+	DEFAULT_COUNTRY,
+	EMPTY_ADDRESS,
+	addressLine,
+	cleanAddress,
+	countryName,
+	type PostalAddress,
+} from "@/lib/address";
 import { postalAddressSchema } from "@/lib/address/schema";
 import { joinName } from "@/lib/names";
 import { nameSchemaParts } from "@/lib/nameSchema";
@@ -160,6 +167,211 @@ async function setPreferred(sku: string, id: string | null): Promise<string | nu
 		p_supplier_id: id ?? "",
 	});
 	return error?.message ?? null;
+}
+
+const importSupplierRowSchema = z.object({
+	business: z.string().trim().min(2, "Business name is required").max(120, "Name is too long"),
+	contactTitle: z.string().trim().max(30).default(""),
+	contactFirstName: z.string().trim().max(80).default(""),
+	contactSurname: z.string().trim().max(80).default(""),
+	phone: z.string().trim().max(40).default(""),
+	email: z
+		.string()
+		.trim()
+		.max(200)
+		.default("")
+		.refine((v) => !v || z.email().safeParse(v).success, "Please enter a valid email address."),
+	address: z.string().trim().max(400).default(""),
+	street: z.string().trim().max(300).default(""),
+	area: z.string().trim().max(120).default(""),
+	city: z.string().trim().max(120).default(""),
+	state: z.string().trim().max(120).default(""),
+	country: z.string().trim().max(2).default(""),
+	bank: z.string().trim().max(120).default(""),
+	accountNumber: z
+		.string()
+		.trim()
+		.default("")
+		.refine((v) => !v || /^\d{10}$/.test(v), "Account number must be 10 digits."),
+	accountName: z.string().trim().max(120).default(""),
+	notes: z.string().trim().max(2000).default(""),
+});
+
+const importSuppliersSchema = z.object({
+	rows: z.array(importSupplierRowSchema).min(1, "Add at least one supplier row.").max(500),
+});
+
+export type SupplierImportInput = z.input<typeof importSuppliersSchema>;
+
+/** Imports suppliers from a CSV: updates matching active businesses and adds new ones. */
+export async function importSuppliersAction(
+	raw: SupplierImportInput,
+): Promise<ActionResult<{ created: number; updated: number; skipped: number; bankChanges: number }>> {
+	const actor = await userWith("materials.edit");
+	if (!actor) return fail(NO_ACCESS);
+
+	const parsed = importSuppliersSchema.safeParse(raw);
+	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid supplier rows.");
+
+	const supabase = await createClient();
+	const { data: existing, error: readError } = await supabase
+		.from("suppliers")
+		.select("id, business, is_active, bank_name, account_number, account_name");
+	if (readError) return fail(readError.message);
+
+	const takenIds = new Set((existing ?? []).map((s) => s.id as string));
+	const byBusiness = new Map(
+		(existing ?? []).map((s) => [
+			(s.business as string).trim().toLowerCase(),
+			{
+				id: s.id as string,
+				business: s.business as string,
+				isActive: Boolean(s.is_active),
+				bankName: (s.bank_name as string) ?? "",
+				accountNumber: (s.account_number as string) ?? "",
+				accountName: (s.account_name as string) ?? "",
+			},
+		]),
+	);
+
+	// Deduplicate CSV rows by case-insensitive business name (last row wins)
+	const deduped = [
+		...new Map(parsed.data.rows.map((r) => [r.business.toLowerCase(), r])).values(),
+	];
+
+	let created = 0;
+	let updated = 0;
+	let skipped = 0;
+	let bankChanges = 0;
+
+	for (const row of deduped) {
+		const hasStructuredAddress = Boolean(row.street || row.city || row.state || row.area);
+		const country = row.country.length === 2 ? row.country.toUpperCase() : DEFAULT_COUNTRY;
+		const addressParts: PostalAddress | null = hasStructuredAddress
+			? cleanAddress({
+					...EMPTY_ADDRESS,
+					country,
+					street: row.street,
+					area: row.area,
+					city: row.city,
+					state: row.state,
+				})
+			: null;
+		const formattedAddress = addressParts ? addressLine(addressParts) : row.address;
+		const shortArea = addressParts ? areaOf(addressParts) : row.area;
+		const contact = joinName({
+			firstName: row.contactFirstName,
+			surname: row.contactSurname,
+		});
+
+		const match = byBusiness.get(row.business.toLowerCase());
+		if (match) {
+			if (!match.isActive) {
+				skipped++;
+				continue;
+			}
+
+			const nextBank = row.bank || match.bankName;
+			const nextAccNum = row.accountNumber || match.accountNumber;
+			const nextAccName = row.accountName || match.accountName;
+			const bankChanged =
+				nextBank !== match.bankName ||
+				nextAccNum !== match.accountNumber ||
+				nextAccName !== match.accountName;
+
+			const patch: Record<string, unknown> = {
+				business: row.business,
+				...(contact ? { contact } : {}),
+				...(row.contactTitle ? { contact_title: row.contactTitle } : {}),
+				...(row.contactFirstName ? { contact_first_name: row.contactFirstName } : {}),
+				...(row.contactSurname ? { contact_surname: row.contactSurname } : {}),
+				...(formattedAddress ? { address: formattedAddress } : {}),
+				...(addressParts ? { address_parts: addressParts } : {}),
+				...(shortArea ? { area: shortArea } : {}),
+				...(row.phone ? { phone: row.phone } : {}),
+				...(row.email ? { email: row.email } : {}),
+				...(row.bank ? { bank_name: row.bank } : {}),
+				...(row.accountNumber ? { account_number: row.accountNumber } : {}),
+				...(row.accountName ? { account_name: row.accountName } : {}),
+				...(row.notes ? { notes: row.notes } : {}),
+			};
+
+			const { error: upError } = await supabase
+				.from("suppliers")
+				.update(patch)
+				.eq("id", match.id);
+			if (upError) return fail(`Failed on ${row.business}: ${upError.message}`);
+			updated++;
+
+			if (bankChanged) {
+				bankChanges++;
+				await Promise.all([
+					supabase.from("audit_logs").insert({
+						actor_id: actor.id,
+						action: "supplier.bank_changed",
+						entity_type: "supplier",
+						entity_id: match.id,
+						old_values: {
+							bank_name: match.bankName,
+							account_number: maskAccount(match.accountNumber),
+							account_name: match.accountName,
+						},
+						new_values: {
+							business: row.business,
+							bank_name: nextBank,
+							account_number: maskAccount(nextAccNum),
+							account_name: nextAccName,
+							source: "supplier_csv_import",
+						},
+					}),
+					notifyAccountingBankChange(match.id, row.business, actor.id, actor.name),
+				]);
+			} else {
+				await supabase.from("audit_logs").insert({
+					actor_id: actor.id,
+					action: "supplier.updated",
+					entity_type: "supplier",
+					entity_id: match.id,
+					new_values: { business: row.business, source: "supplier_csv_import" },
+				});
+			}
+		} else {
+			const id = slugFor(row.business, takenIds);
+			takenIds.add(id);
+
+			const { error: insError } = await supabase.from("suppliers").insert({
+				id,
+				business: row.business,
+				contact,
+				contact_title: row.contactTitle,
+				contact_first_name: row.contactFirstName,
+				contact_surname: row.contactSurname,
+				address: formattedAddress,
+				address_parts: addressParts,
+				area: shortArea,
+				phone: row.phone,
+				email: row.email,
+				bank_name: row.bank,
+				account_number: row.accountNumber,
+				account_name: row.accountName,
+				notes: row.notes,
+				created_by: actor.id,
+			});
+			if (insError) return fail(`Failed on ${row.business}: ${insError.message}`);
+			created++;
+
+			await supabase.from("audit_logs").insert({
+				actor_id: actor.id,
+				action: "supplier.created",
+				entity_type: "supplier",
+				entity_id: id,
+				new_values: { business: row.business, source: "supplier_csv_import" },
+			});
+		}
+	}
+
+	revalidateProcurement();
+	return { ok: true, data: { created, updated, skipped, bankChanges } };
 }
 
 export async function createSupplierAction(

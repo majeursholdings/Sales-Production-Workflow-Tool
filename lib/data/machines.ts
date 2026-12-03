@@ -52,7 +52,7 @@ type UsageRow = {
 type Usage = {
 	hoursTotal: number;
 	hoursMonth: number;
-	last: { date: string; createdAt: string; job: string } | null;
+	last: { date: string; createdAt: string; job: string; jobNumber: string } | null;
 	items: Set<string>;
 };
 
@@ -112,6 +112,7 @@ async function loadUsage(machineId?: string): Promise<Map<string, Usage>> {
 				date: entry.worked_on,
 				createdAt: entry.created_at,
 				job: `${entry.job_card} · ${entry.job_cards?.items_summary || "Job card"}`,
+				jobNumber: entry.job_card,
 			};
 		}
 		for (const item of entry.job_cards?.job_card_items ?? []) u.items.add(item.name);
@@ -151,7 +152,11 @@ function toMachine(row: MachineRow, usage: Usage | undefined): Machine {
 		hoursTotal: Math.round((usage?.hoursTotal ?? 0) * 10) / 10,
 		hoursMonth: Math.round((usage?.hoursMonth ?? 0) * 10) / 10,
 		lastUsed: usage?.last
-			? { when: whenLabel(usage.last.date, usage.last.createdAt), job: usage.last.job }
+			? {
+					when: whenLabel(usage.last.date, usage.last.createdAt),
+					job: usage.last.job,
+					jobNumber: usage.last.jobNumber,
+				}
 			: null,
 		icon: iconFor(row.name),
 		photoUrl: row.photo_url || undefined,
@@ -202,4 +207,23 @@ export async function getWorkingMachines(): Promise<MachineOption[]> {
 		.order("name", { ascending: true });
 	if (error) throw new Error(`Failed to load machines: ${error.message}`);
 	return (data ?? []).map((m) => ({ id: m.id as string, name: m.name as string }));
+}
+
+/** Archived machines so MD or GM can restore them without losing logged job card hours. */
+export async function getArchivedMachines(): Promise<
+	{ id: string; name: string; serialNumber: string; location: string }[]
+> {
+	const supabase = await createClient();
+	const { data, error } = await supabase
+		.from("machines")
+		.select("id, name, serial_number, location")
+		.eq("is_archived", true)
+		.order("name", { ascending: true });
+	if (error) throw new Error(`Failed to load archived machines: ${error.message}`);
+	return (data ?? []).map((m) => ({
+		id: m.id as string,
+		name: m.name as string,
+		serialNumber: (m.serial_number as string) ?? "",
+		location: (m.location as string) ?? "",
+	}));
 }

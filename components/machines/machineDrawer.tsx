@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { Button } from "@/components/common/buttons";
@@ -41,6 +42,13 @@ const EVERY_OPTIONS = [1, 2, 3, 6, 12].map((m) => ({
 	value: String(m),
 }));
 
+const parseMoney = (v: unknown) => {
+	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	if (!cleaned) return NaN;
+	const n = Number(cleaned);
+	return Number.isFinite(n) ? n : NaN;
+};
+
 /** Add a machine, or edit one. Production doesn't see hourly cost, so the field is left out for them. */
 export default function MachineDrawer({
 	machine,
@@ -54,6 +62,7 @@ export default function MachineDrawer({
 	onSave: (details: MachineDetails) => void | Promise<void>;
 	onClose: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
 	const initialPhoto: SavedFile[] = machine?.photoUrl
 		? [{ id: machine.id, url: machine.photoUrl, name: `${machine.name} photo`, kind: "image" }]
 		: [];
@@ -119,7 +128,10 @@ export default function MachineDrawer({
 							"Include power, blades or needles and servicing. Used to cost machine time on quotes.",
 						defaultValue: String(machine?.hourlyCost ?? ""),
 						validation: {
-							validate: (v: string) => Number(v) > 0 || "Enter a cost above ₦0",
+							validate: (v: string) => {
+								const n = parseMoney(v);
+								return (!Number.isNaN(n) && n > 0) || "Enter a cost above ₦0";
+							},
 						},
 					},
 				] satisfies FormFieldConfig[])
@@ -158,41 +170,60 @@ export default function MachineDrawer({
 					? `${machine.serialNumber} · ${machine.location}`
 					: "Add workshop details and an optional photo so everyone can spot the machine."
 			}
-			onClose={onClose}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
 		>
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				rowPairs={[
 					["serialNumber", "location"],
 					["bought", "every"],
 				]}
 				hideRequiredMarks
 				onSubmit={async (v) => {
-					const uploaded = await resolveUploadedPhotos("machines", v.photo);
-					if (!uploaded.ok) {
-						toast.error(uploaded.message);
-						return;
+					if (submitting) return;
+					setSubmitting(true);
+					try {
+						const uploaded = await resolveUploadedPhotos("machines", v.photo);
+						if (!uploaded.ok) {
+							toast.error(uploaded.message);
+							return;
+						}
+						await onSave({
+							condition: machine ? v.condition : "working",
+							name: v.name.trim(),
+							serialNumber: v.serialNumber.trim(),
+							location: v.location.trim(),
+							bought: v.bought.trim(),
+							serviceEveryMonths: Number(v.every),
+							// Production can't see or set the cost: keep what's there
+							hourlyCost: seesCost
+								? parseMoney(v.hourlyCost) || 0
+								: (machine?.hourlyCost ?? 0),
+							notes: v.notes?.trim() ?? "",
+							photoUrl: uploaded.urls[0] ?? "",
+						});
+					} finally {
+						setSubmitting(false);
 					}
-					await onSave({
-						condition: machine ? v.condition : "working",
-						name: v.name.trim(),
-						serialNumber: v.serialNumber.trim(),
-						location: v.location.trim(),
-						bought: v.bought.trim(),
-						serviceEveryMonths: Number(v.every),
-						// Production can't see or set the cost: keep what's there
-						hourlyCost: seesCost ? Number(v.hourlyCost) : (machine?.hourlyCost ?? 0),
-						notes: v.notes?.trim() ?? "",
-						photoUrl: uploaded.urls[0] ?? "",
-					});
 				}}
 				renderFooter={({ canSubmit, isLoading }) => (
 					<div className="flex flex-wrap items-center gap-3">
 						<span className="flex-1" />
-						<Button onClick={onClose}>Cancel</Button>
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
 						<Button type="submit" variant="primary" disabled={!canSubmit || isLoading}>
-							{machine ? "Save changes" : "Add machine"}
+							{isLoading
+								? machine
+									? "Saving…"
+									: "Adding…"
+								: machine
+									? "Save changes"
+									: "Add machine"}
 						</Button>
 					</div>
 				)}

@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, RotateCcw } from "lucide-react";
+import { Plus, RotateCcw, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { createSupplierAction, restoreSupplierAction } from "@/app/(dashboard)/suppliers/actions";
 import { Button } from "@/components/common/buttons";
@@ -10,6 +10,7 @@ import { Card } from "@/components/common/card";
 import PageTitle from "@/components/layout/pageTitle";
 import type { SupplierCatalog } from "@/lib/suppliers";
 import SupplierDrawer, { type SupplierDetails } from "./supplierDrawer";
+import SupplierImportDrawer from "./supplierImportDrawer";
 import SuppliersTable from "./suppliersTable";
 import SuppliersTableSkeleton from "./suppliersTableSkeleton";
 
@@ -41,9 +42,14 @@ export default function SuppliersPageContent({
 }) {
 	const router = useRouter();
 	const [adding, setAdding] = useState(false);
+	const [importing, setImporting] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [showRemoved, setShowRemoved] = useState(false);
 	const [restoringId, setRestoringId] = useState<string | null>(null);
+
+	const inactiveBusinesses = new Set(
+		inactiveSuppliers.map((s) => s.business.trim().toLowerCase()),
+	);
 
 	const add = async (details: SupplierDetails) => {
 		if (saving) return;
@@ -80,10 +86,16 @@ export default function SuppliersPageContent({
 				{...suppliersTitle}
 				actions={
 					canEdit ? (
-						<Button variant="primary" onClick={() => setAdding(true)}>
-							<Plus aria-hidden="true" />
-							Add supplier
-						</Button>
+						<>
+							<Button onClick={() => setImporting(true)}>
+								<Upload aria-hidden="true" />
+								Import suppliers
+							</Button>
+							<Button variant="primary" onClick={() => setAdding(true)}>
+								<Plus aria-hidden="true" />
+								Add supplier
+							</Button>
+						</>
 					) : undefined
 				}
 			/>
@@ -150,6 +162,15 @@ export default function SuppliersPageContent({
 					onClose={() => {
 						if (!saving) setAdding(false);
 					}}
+				/>
+			)}
+
+			{canEdit && importing && (
+				<SupplierImportDrawer
+					activeSuppliers={catalog.suppliers}
+					inactiveBusinesses={inactiveBusinesses}
+					onImported={() => setImporting(false)}
+					onClose={() => setImporting(false)}
 				/>
 			)}
 		</>

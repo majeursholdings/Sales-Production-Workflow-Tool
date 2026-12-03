@@ -63,13 +63,17 @@ export default function MachineDetailView({
 	const router = useRouter();
 	const [drawer, setDrawer] = useState<Drawer>(null);
 	const [removing, setRemoving] = useState<Removing>(null);
+	const [busy, setBusy] = useState(false);
 
 	const status = statusOf(machine, today);
 	const editingRecord = drawer?.kind === "log" ? drawer.record : undefined;
 
 	/** Runs a server action; on success closes what's open and confirms, otherwise shows why. */
 	const run = async (action: Promise<{ ok: boolean; message?: string }>, message: string) => {
+		if (busy) return false;
+		setBusy(true);
 		const result = await action;
+		setBusy(false);
 		if (!result.ok) {
 			toast.error(result.message ?? "Something went wrong. Try again.");
 			return false;
@@ -229,6 +233,7 @@ export default function MachineDetailView({
 									? "Production, procurement and the MD or GM can log and edit maintenance. Only the MD or GM can delete records or machines."
 									: "You can log and edit maintenance. Only the MD or GM can delete records or machines."
 							}
+							onLog={() => setDrawer({ kind: "log" })}
 							onEdit={(record) => setDrawer({ kind: "log", record })}
 							onDelete={(record) => setRemoving({ kind: "record", record })}
 						/>
@@ -260,23 +265,29 @@ export default function MachineDetailView({
 				<ConfirmDialog
 					title={`Delete ${machine.name.toLowerCase()}?`}
 					confirmLabel="Delete machine"
-					onCancel={() => setRemoving(null)}
+					busy={busy}
+					onCancel={() => {
+						if (!busy) setRemoving(null);
+					}}
 					onConfirm={async () => {
-						if (await run(deleteMachineAction(machine.id), `${machine.name} deleted.`))
+						if (await run(deleteMachineAction(machine.id), `${machine.name} archived.`))
 							router.push("/machines");
 					}}
 				>
 					It comes off the machines list and can&apos;t be picked on job cards any more.
 					Machine time already logged on job cards, and its {machine.history.length}{" "}
 					maintenance {machine.history.length === 1 ? "record" : "records"}, are kept for
-					the records.
+					the records. You can restore it anytime from Archived machines.
 				</ConfirmDialog>
 			)}
 			{removing?.kind === "record" && (
 				<ConfirmDialog
 					title={`Delete the ${removing.record.type.toLowerCase()} on ${dateLabel(removing.record.date)}?`}
 					confirmLabel="Delete record"
-					onCancel={() => setRemoving(null)}
+					busy={busy}
+					onCancel={() => {
+						if (!busy) setRemoving(null);
+					}}
 					onConfirm={() =>
 						run(
 							deleteMaintenanceAction(machine.id, removing.record.id),
