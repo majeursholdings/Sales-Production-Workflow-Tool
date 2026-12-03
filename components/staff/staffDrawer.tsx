@@ -10,7 +10,7 @@ import MainForm from "@/components/forms";
 import { validators } from "@/components/forms/form.validators";
 import { nameFieldConfigs, nameRow } from "@/components/forms/nameFields";
 import type { FormFieldConfig } from "@/components/forms/types";
-import { APP_ROLES, ROLE_DESCRIPTIONS, ROLE_LABELS, type AppRole } from "@/lib/roles";
+import { TEAM_ROLES, TEAM_ROLE_DESCRIPTIONS, TEAM_ROLE_LABELS, type TeamRole } from "@/lib/roles";
 import {
 	DEFAULT_HOURS,
 	NON_PRODUCTION_ROLES,
@@ -33,7 +33,7 @@ type Values = {
 	hours: string;
 	notes: string;
 	inviteToApp: boolean;
-	appRole: AppRole;
+	appRole: TeamRole;
 };
 
 const toNumber = (v: string) => Number(String(v).replace(/[^0-9.]/g, "")) || 0;
@@ -244,8 +244,8 @@ export default function StaffDrawer({
 					type: "select",
 					label: "App role",
 					defaultValue: selectedAppRole,
-					description: ROLE_DESCRIPTIONS[selectedAppRole],
-					options: APP_ROLES.map((r) => ({ label: ROLE_LABELS[r], value: r })),
+					description: TEAM_ROLE_DESCRIPTIONS[selectedAppRole],
+					options: TEAM_ROLES.map((r) => ({ label: TEAM_ROLE_LABELS[r], value: r })),
 				});
 			}
 		}
@@ -322,7 +322,7 @@ export default function StaffDrawer({
 						)}
 						{person?.accountRole && (
 							<span className="text-fg-secondary">
-								{ROLE_LABELS[person.accountRole]}
+								{TEAM_ROLE_LABELS[person.accountRole]}
 							</span>
 						)}
 					</div>

@@ -20,7 +20,9 @@ type FormValues = {
 };
 
 const parseAmount = (v: string) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return 0;
 	const num = Number(cleaned);
 	return Number.isFinite(num) ? num : NaN;

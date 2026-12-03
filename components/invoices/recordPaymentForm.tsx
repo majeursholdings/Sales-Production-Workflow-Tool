@@ -24,13 +24,14 @@ export type PaymentInput = {
 };
 
 const parseAmount = (value: string) => {
-	const cleaned = String(value ?? "").replace(/[₦,\s]/g, "").trim();
+	const cleaned = String(value ?? "")
+		.replace(/[₦,\s]/g, "")
+		.trim();
 	if (!cleaned) return NaN;
 	return Math.round(Number(cleaned) * 100) / 100;
 };
 
-const formatEditableBalance = (balance: number) =>
-	balance.toFixed(2).replace(/\.00$/, "");
+const formatEditableBalance = (balance: number) => balance.toFixed(2).replace(/\.00$/, "");
 
 /** The form for recording a payment against what's still owing, shown inside the Payments card. The amount starts as the full balance. */
 export default function RecordPaymentForm({
@@ -134,12 +135,7 @@ export default function RecordPaymentForm({
 					}
 				}}
 				renderFooter={({ isLoading }) => (
-					<Button
-						type="submit"
-						variant="primary"
-						className="w-full"
-						disabled={isLoading}
-					>
+					<Button type="submit" variant="primary" className="w-full" disabled={isLoading}>
 						{isLoading ? "Recording…" : "Record payment"}
 					</Button>
 				)}

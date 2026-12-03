@@ -12,7 +12,12 @@ type Values = { pick: string; name: string; type: ExtraCost["type"]; amount: str
 
 const CUSTOM = "__custom";
 
-const parseAmount = (value: string) => Number(String(value ?? "").replace(/,/g, "").trim());
+const parseAmount = (value: string) =>
+	Number(
+		String(value ?? "")
+			.replace(/,/g, "")
+			.trim(),
+	);
 
 /** Add a cost to each piece, such as wrapping, crating or installation. */
 export default function AddOtherCostDrawer({

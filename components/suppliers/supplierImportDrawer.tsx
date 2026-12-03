@@ -37,7 +37,10 @@ function parseCsv(text: string): string[][] {
 	let cell = "";
 	let inQuotes = false;
 
-	const src = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	const src = text
+		.replace(/^\uFEFF/, "")
+		.replace(/\r\n/g, "\n")
+		.replace(/\r/g, "\n");
 	for (let i = 0; i < src.length; i++) {
 		const ch = src[i];
 		if (inQuotes) {
@@ -86,14 +89,23 @@ function parseSuppliersCsv(
 	if (matrix.length < 2) {
 		return {
 			valid: [],
-			issues: [{ rowNum: 1, reason: "CSV must include a header row and at least one data row." }],
+			issues: [
+				{ rowNum: 1, reason: "CSV must include a header row and at least one data row." },
+			],
 		};
 	}
 
 	const headers = matrix[0].map(normalizeHeader);
 	const col = (...names: string[]) => headers.findIndex((h) => names.includes(h));
 
-	const idxBusiness = col("business", "businessname", "supplier", "suppliername", "company", "name");
+	const idxBusiness = col(
+		"business",
+		"businessname",
+		"supplier",
+		"suppliername",
+		"company",
+		"name",
+	);
 	if (idxBusiness === -1) {
 		return {
 			valid: [],
@@ -134,7 +146,10 @@ function parseSuppliersCsv(
 			continue;
 		}
 		if (business.length > 120) {
-			issues.push({ rowNum, reason: `"${business.slice(0, 30)}…": business name is too long.` });
+			issues.push({
+				rowNum,
+				reason: `"${business.slice(0, 30)}…": business name is too long.`,
+			});
 			continue;
 		}
 		if (inactiveBusinesses.has(business.toLowerCase())) {

@@ -8,7 +8,7 @@ import { fail, userWith, type ActionResult } from "@/lib/actionResult";
 import { MAINTENANCE_TYPES, slugOf } from "@/lib/machines";
 import { notifyUser } from "@/lib/notifications";
 import { wholeNaira } from "@/lib/quoteBuilder";
-import { isOwnerAppRole, type AppRole } from "@/lib/roles";
+import { isSuperadmin, type AppRole } from "@/lib/roles";
 import { isValidStorageUrl } from "@/lib/storage";
 import { removeStorageUrls } from "@/lib/storageServer";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
@@ -270,7 +270,7 @@ export async function updateMachineAction(
 			: null,
 		wentDown
 			? notifyRoles(
-					["md", "gm"],
+					["superadmin"],
 					{
 						eventId: "machine_out_of_service",
 						title: `${d.name} marked out of service`,
@@ -293,7 +293,7 @@ export async function updateMachineAction(
 export async function deleteMachineAction(id: string): Promise<ActionResult> {
 	const actor = await machineEditor();
 	if (!actor) return fail(NO_ACCESS);
-	if (!isOwnerAppRole(actor.roleKey)) return fail(OWNERS_ONLY);
+	if (!isSuperadmin(actor.roleKey)) return fail(OWNERS_ONLY);
 
 	const supabase = await createClient();
 	const { data, error } = await supabase
@@ -321,7 +321,7 @@ export async function deleteMachineAction(id: string): Promise<ActionResult> {
 export async function restoreMachineAction(id: string): Promise<ActionResult> {
 	const actor = await machineEditor();
 	if (!actor) return fail(NO_ACCESS);
-	if (!isOwnerAppRole(actor.roleKey)) return fail(OWNERS_ONLY);
+	if (!isSuperadmin(actor.roleKey)) return fail(OWNERS_ONLY);
 
 	const supabase = await createClient();
 	const { data: target, error: readError } = await supabase
@@ -527,7 +527,7 @@ export async function deleteMaintenanceAction(
 ): Promise<ActionResult> {
 	const actor = await machineEditor();
 	if (!actor) return fail(NO_ACCESS);
-	if (!isOwnerAppRole(actor.roleKey)) return fail(OWNERS_ONLY);
+	if (!isSuperadmin(actor.roleKey)) return fail(OWNERS_ONLY);
 
 	const supabase = await createClient();
 	const { data, error } = await supabase

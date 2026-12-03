@@ -17,7 +17,7 @@ import {
 	type ExportColumn,
 	type ExportFormat,
 } from "@/components/tables";
-import { ROLE_LABELS, isOwnerAppRole, type AppRole } from "@/lib/roles";
+import { TEAM_ROLE_LABELS, isSuperadminTitle, type TeamRole } from "@/lib/roles";
 import type { TeamMember } from "@/lib/team";
 
 /** The role filter groups roles the way the permissions guide does. */
@@ -31,7 +31,7 @@ const ROLE_GROUPS = [
 
 type RoleGroup = (typeof ROLE_GROUPS)[number]["value"];
 
-const GROUP_OF: Record<AppRole, RoleGroup> = {
+const GROUP_OF: Record<TeamRole, RoleGroup> = {
 	md: "lead",
 	gm: "lead",
 	accounting: "accounting",
@@ -119,8 +119,8 @@ export function teamColumns(handlers?: Handlers): ColumnDef<TeamRow>[] {
 			cell: (m) =>
 				m.role ? (
 					<span className="flex flex-col">
-						<span>{ROLE_LABELS[m.role]}</span>
-						{isOwnerAppRole(m.role) && (
+						<span>{TEAM_ROLE_LABELS[m.role]}</span>
+						{isSuperadminTitle(m.role) && (
 							<span className="text-small text-fg-tertiary">
 								Can manage people and roles
 							</span>
@@ -280,7 +280,7 @@ export default function TeamTable({
 } & Handlers) {
 	const data: TeamRow[] = members.map((m) => ({
 		...m,
-		roleLabel: m.role ? ROLE_LABELS[m.role] : "Unassigned",
+		roleLabel: m.role ? TEAM_ROLE_LABELS[m.role] : "Unassigned",
 		roleGroup: m.role ? GROUP_OF[m.role] : "none",
 		status: statusOf(m),
 	}));

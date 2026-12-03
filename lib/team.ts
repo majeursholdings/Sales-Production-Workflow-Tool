@@ -1,5 +1,12 @@
 import dayjs from "dayjs";
-import { APP_PERMISSIONS, isAppRole, type AppPermission, type AppRole } from "@/lib/roles";
+import {
+	APP_PERMISSIONS,
+	isAppRole,
+	teamRoleOf,
+	type AppPermission,
+	type AppRole,
+	type TeamRole,
+} from "@/lib/roles";
 import { buildRoleMatrix, type RoleMatrixRow } from "@/lib/rolePermissionMatrix";
 import { requireOwner } from "@/lib/session";
 import type { StaffTeam } from "@/lib/staff";
@@ -16,9 +23,10 @@ export type TeamMember = {
 	email: string;
 	phone: string;
 	avatarUrl: string;
-	role: AppRole | null;
+	/** As picked and shown: MD, GM (both superadmin) or another role. */
+	role: TeamRole | null;
 	isActive: boolean;
-	/** Locked after 5 wrong passwords: only an MD or GM can unlock it. */
+	/** Locked after 5 wrong passwords: only a superadmin (MD or GM) can unlock it. */
 	locked: boolean;
 	/** Invited and hasn't set a password yet. */
 	invitePending: boolean;
@@ -82,7 +90,7 @@ export async function getTeamMembers(): Promise<TeamMember[]> {
 		supabase
 			.from("profiles")
 			.select(
-				"id, full_name, title, first_name, surname, email, phone, avatar_url, is_active, created_at",
+				"id, full_name, title, first_name, surname, email, phone, avatar_url, is_active, job_title, created_at",
 			)
 			.order("created_at", { ascending: true }),
 		supabase.from("user_roles").select("user_id, role"),
@@ -136,7 +144,9 @@ export async function getTeamMembers(): Promise<TeamMember[]> {
 			email: p.email,
 			phone: p.phone ?? "",
 			avatarUrl: p.avatar_url ?? "",
-			role: roleByUser.get(p.id) ?? null,
+			role: roleByUser.has(p.id)
+				? teamRoleOf(roleByUser.get(p.id)!, p.job_title as string | null)
+				: null,
 			isActive: p.is_active,
 			locked: locked.has((p.email ?? "").toLowerCase()),
 			invitePending: inviteExpiresAt !== null,

@@ -18,7 +18,9 @@ const money = (n: number) =>
 const onKey = (supplierId: string) => `on:${supplierId}`;
 const qtyKey = (sku: string) => `qty:${sku}`;
 const positiveQty = (v: unknown) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return 0;
 	const n = Number(cleaned);
 	return Number.isFinite(n) && n > 0 ? n : 0;

@@ -119,9 +119,9 @@ export default function StaffPageContent({
 
 	const canAlsoRemoveApp = Boolean(
 		removing?.userId &&
-			canInviteUsers &&
-			removing.userId !== currentUserId &&
-			removing.accountStatus !== "removed",
+		canInviteUsers &&
+		removing.userId !== currentUserId &&
+		removing.accountStatus !== "removed",
 	);
 
 	const handleRemove = async () => {

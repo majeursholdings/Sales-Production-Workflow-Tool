@@ -151,8 +151,8 @@ export default function ForgotPasswordFlow() {
 					Nothing after 5 minutes? Check spam, or{" "}
 					<TextButton onClick={resend} disabled={resending}>
 						{resending ? "sending…" : "send it again"}
-					</TextButton>.
-					{resent && <span role="status"> Sent again.</span>}
+					</TextButton>
+					.{resent && <span role="status"> Sent again.</span>}
 				</AuthNote>
 				<BackLink href="/login">Back to sign in</BackLink>
 			</>

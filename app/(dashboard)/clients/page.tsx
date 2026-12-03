@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import ClientsPageView from "@/components/pages/clients";
 import { getClients } from "@/lib/data/clients";
 import { getCompanyConfig } from "@/lib/data/companySettings";
-import { hasPermission, isOwnerAppRole } from "@/lib/roles";
+import { hasPermission, isSuperadmin } from "@/lib/roles";
 import { requireRouteAccess } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Clients" };
@@ -18,7 +18,7 @@ export default async function ClientsPage() {
 		<ClientsPageView
 			clients={clients}
 			canEdit={canEdit}
-			canDelete={isOwnerAppRole(user.roleKey)}
+			canDelete={isSuperadmin(user.roleKey)}
 			tradeTiers={settings.tiers}
 		/>
 	);

@@ -43,7 +43,9 @@ export type MaintenanceDraft = Pick<
 
 const isoDay = (value: string) => dayjs(value).format("YYYY-MM-DD");
 const parseNonNegMoney = (v: unknown) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return NaN;
 	const n = Number(cleaned);
 	return Number.isFinite(n) && n >= 0 ? n : NaN;

@@ -2,7 +2,7 @@ import { exactIMatch } from "@/lib/likePattern";
 import dayjs from "dayjs";
 import { sendInvite } from "@/lib/invites";
 import { joinName } from "@/lib/names";
-import { ROLE_LABELS, isAppRole, type AppRole } from "@/lib/roles";
+import { TEAM_ROLE_LABELS, accessFor, isAppRole, teamRoleOf, type TeamRole } from "@/lib/roles";
 import type { SessionUser } from "@/lib/session";
 import type { StaffAccountStatus } from "@/lib/staffTeamLink";
 import type { TeamMember } from "@/lib/team";
@@ -50,7 +50,8 @@ export async function provisionInvitedAccount(input: {
 	surname: string;
 	email: string;
 	phone: string;
-	role: AppRole;
+	/** What was picked: MD, GM or another role. */
+	role: TeamRole;
 }): Promise<ProvisionAccountResult> {
 	if (!hasAdminClient()) {
 		return {
@@ -60,7 +61,8 @@ export async function provisionInvitedAccount(input: {
 		};
 	}
 
-	const { actor, title, firstName, surname, email, phone, role } = input;
+	const { actor, title, firstName, surname, email, phone, role: teamRole } = input;
+	const { role, jobTitle } = accessFor(teamRole);
 	const fullName = joinName({ firstName, surname });
 	const admin = createAdminClient();
 
@@ -95,6 +97,7 @@ export async function provisionInvitedAccount(input: {
 			email,
 			phone,
 			is_active: true,
+			job_title: jobTitle,
 			// Email codes are everyone's default two-step
 			two_step_email: true,
 		},
@@ -121,7 +124,7 @@ export async function provisionInvitedAccount(input: {
 	const sent = await sendInvite(userId, email, fullName, {
 		ensurePending: true,
 		invitedBy: { name: actor.name, role: actor.role },
-		assignedRole: ROLE_LABELS[role],
+		assignedRole: TEAM_ROLE_LABELS[teamRole],
 	});
 
 	await writeUserAuditLog({
@@ -136,6 +139,7 @@ export async function provisionInvitedAccount(input: {
 			email,
 			phone,
 			role,
+			job_title: jobTitle,
 			invite_sent: sent.ok,
 		},
 	});
@@ -150,7 +154,7 @@ export async function provisionInvitedAccount(input: {
 		email,
 		phone,
 		avatarUrl: "",
-		role,
+		role: teamRole,
 		isActive: true,
 		locked: false,
 		invitePending: inviteExpiresAt !== null,
@@ -176,12 +180,13 @@ export async function provisionInvitedAccount(input: {
 /** Looks up the live account status & role for a single linked user_id. */
 export async function getLinkedAccountSummary(userId: string): Promise<{
 	status: StaffAccountStatus | null;
-	role: AppRole | null;
+	/** As shown: MD, GM or another role. */
+	role: TeamRole | null;
 }> {
 	if (!hasAdminClient()) return { status: null, role: null };
 	const admin = createAdminClient();
 	const [{ data: profile }, { data: roleRow }, { data: pendingInvite }] = await Promise.all([
-		admin.from("profiles").select("email, is_active").eq("id", userId).maybeSingle(),
+		admin.from("profiles").select("email, is_active, job_title").eq("id", userId).maybeSingle(),
 		admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
 		admin.from("pending_invites").select("user_id").eq("user_id", userId).maybeSingle(),
 	]);
@@ -204,7 +209,12 @@ export async function getLinkedAccountSummary(userId: string): Promise<{
 			: pendingInvite
 				? "invited"
 				: "active";
-	return { status, role: isAppRole(roleRow?.role) ? roleRow.role : null };
+	return {
+		status,
+		role: isAppRole(roleRow?.role)
+			? teamRoleOf(roleRow.role, profile.job_title as string | null)
+			: null,
+	};
 }
 
 /**
@@ -308,7 +318,7 @@ export async function syncLinkedStaffContact(input: {
 	return true;
 }
 
-/** Checks whether `userId` can safely be deactivated (not self, not last active MD/GM). */
+/** Checks whether `userId` can safely be deactivated (not self, not the last active superadmin). */
 export async function checkCanDeactivateUser(
 	actorId: string,
 	userId: string,
@@ -318,7 +328,7 @@ export async function checkCanDeactivateUser(
 	}
 	const supabase = await createClient();
 	const [{ data: owners }, { data: activeProfiles }] = await Promise.all([
-		supabase.from("user_roles").select("user_id").in("role", ["md", "gm"]),
+		supabase.from("user_roles").select("user_id").in("role", ["superadmin"]),
 		supabase.from("profiles").select("id").eq("is_active", true),
 	]);
 	const isTargetOwner = (owners ?? []).some((r) => r.user_id === userId);

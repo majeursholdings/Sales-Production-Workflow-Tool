@@ -3,7 +3,7 @@ import dayjs from "dayjs";
 import PurchaseOrdersPageView from "@/components/pages/purchaseOrders";
 import { getCompanyConfig } from "@/lib/data/companySettings";
 import { getInventory, getPurchaseOrders, getSupplierCatalog } from "@/lib/data/procurement";
-import { hasPermission } from "@/lib/roles";
+import { hasPermission, isSuperadmin } from "@/lib/roles";
 import { requireRouteAccess } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -33,7 +33,7 @@ export default async function PurchaseOrdersPage({
 			userName={user.name}
 			approvalLimit={poApprovalLimit}
 			canEdit={hasPermission(user.roleKey, "purchase_orders.edit")}
-			canApprove={user.roleKey === "md" || user.roleKey === "gm"}
+			canApprove={isSuperadmin(user.roleKey)}
 			addresses={settings.addresses}
 			initialPo={po}
 		/>

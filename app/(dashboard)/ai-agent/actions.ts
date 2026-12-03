@@ -1,5 +1,6 @@
 "use server";
 
+import { isSuperadmin } from "@/lib/roles";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -84,7 +85,7 @@ export async function decideAgentRunRequestAction(
 	approve: boolean,
 ): Promise<ActionResult> {
 	const actor = await getCurrentUser();
-	if (actor.roleKey !== "md" && actor.roleKey !== "gm") {
+	if (!isSuperadmin(actor.roleKey)) {
 		return fail("Only the MD or GM can decide requests for more runs.");
 	}
 	const id = z.uuid().safeParse(rawId);

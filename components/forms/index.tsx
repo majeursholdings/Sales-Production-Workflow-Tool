@@ -272,7 +272,9 @@ export const FormField = <T extends FieldValues = FieldValues>({
 		case "password":
 			return wrapper(<PasswordInput field={field} register={register} error={error} />);
 		case "tel":
-			return wrapper(<PhoneInput field={field} control={control} register={register} error={error} />);
+			return wrapper(
+				<PhoneInput field={field} control={control} register={register} error={error} />,
+			);
 		case "date":
 			return wrapper(<DateInput field={field} control={control} error={error} />);
 		case "datetime":
@@ -440,7 +442,11 @@ function extractPhoneDigits(raw: string, code: string): string {
 	} else {
 		const codeDigits = code.replace(/\D/g, "");
 		const allDigits = trimmedStart.replace(/\D/g, "");
-		if (codeDigits && allDigits.startsWith(codeDigits) && allDigits.length >= codeDigits.length + PHONE_NATIONAL_DIGITS) {
+		if (
+			codeDigits &&
+			allDigits.startsWith(codeDigits) &&
+			allDigits.length >= codeDigits.length + PHONE_NATIONAL_DIGITS
+		) {
 			rest = allDigits.slice(codeDigits.length);
 		}
 	}
@@ -519,7 +525,7 @@ const PhoneInput = <T extends FieldValues = FieldValues>({
 								ctrl.onBlur();
 							}}
 							className={cn(
-								"min-w-0 flex-1 bg-transparent px-3 text-fg outline-none placeholder:text-fg-tertiary tabular",
+								"min-w-0 flex-1 bg-transparent px-3 text-fg tabular outline-none placeholder:text-fg-tertiary",
 								field.disabled && "cursor-not-allowed text-fg-tertiary",
 								field.readOnly && "cursor-default",
 							)}

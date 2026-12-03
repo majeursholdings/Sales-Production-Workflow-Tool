@@ -1,4 +1,4 @@
-import type { AppRole } from "@/lib/roles";
+import { isSuperadmin, type AppRole } from "@/lib/roles";
 import { createAdminClient } from "@/utils/supabase/admin";
 
 /**
@@ -16,7 +16,7 @@ export const AI_AGENT_EXTRA_RUNS = 10;
 export const AI_AGENT_LIMIT_MESSAGE = `You've used today's ${AI_AGENT_DAILY_RUNS} AI agent runs. Ask the MD or GM for more, or try again tomorrow.`;
 
 export function hasUnlimitedAgentRuns(role: AppRole): boolean {
-	return role === "md" || role === "gm";
+	return isSuperadmin(role);
 }
 
 /** Today's date in Lagos (YYYY-MM-DD), the day the limit counts in. */

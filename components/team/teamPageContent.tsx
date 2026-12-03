@@ -7,7 +7,7 @@ import { Button } from "@/components/common/buttons";
 import { Card } from "@/components/common/card";
 import { ConfirmDialog } from "@/components/common/modal";
 import PageTitle from "@/components/layout/pageTitle";
-import { ROLE_LABELS } from "@/lib/roles";
+import { TEAM_ROLE_LABELS } from "@/lib/roles";
 import type { RoleMatrixRow } from "@/lib/rolePermissionMatrix";
 import type { TeamMember } from "@/lib/team";
 import {
@@ -194,7 +194,7 @@ export default function TeamPageContent({
 							toast.warning(warning);
 						} else {
 							const roleText = member.role
-								? ROLE_LABELS[member.role]
+								? TEAM_ROLE_LABELS[member.role]
 								: "a team member";
 							toast.success(
 								member.staffId
@@ -256,11 +256,7 @@ export default function TeamPageContent({
 							: `Restore ${toggling.fullName}'s access?`
 					}
 					confirmLabel={
-						busy
-							? "Saving…"
-							: toggling.isActive
-								? "Remove access"
-								: "Restore access"
+						busy ? "Saving…" : toggling.isActive ? "Remove access" : "Restore access"
 					}
 					busy={busy}
 					onCancel={() => setToggling(null)}

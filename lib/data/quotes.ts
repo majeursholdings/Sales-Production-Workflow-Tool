@@ -177,16 +177,8 @@ export async function getQuoteDetail(quoteNumber: string): Promise<QuoteDetail |
 			.select("when_label, what, detail")
 			.eq("quote_id", quoteRow.id)
 			.order("created_at", { ascending: true }),
-		supabase
-			.from("invoices")
-			.select("number")
-			.eq("quote_id", quoteRow.id)
-			.maybeSingle(),
-		supabase
-			.from("job_cards")
-			.select("number")
-			.eq("quote_id", quoteRow.id)
-			.maybeSingle(),
+		supabase.from("invoices").select("number").eq("quote_id", quoteRow.id).maybeSingle(),
+		supabase.from("job_cards").select("number").eq("quote_id", quoteRow.id).maybeSingle(),
 	]);
 
 	const validUntilLabel = dayjs(quoteRow.valid_until).format("D MMM YYYY");

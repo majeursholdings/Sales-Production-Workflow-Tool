@@ -303,7 +303,7 @@ export default function ClientForm({
 				quotes: initial?.quotes ?? 0,
 				spent: initial?.spent ?? 0,
 				last: initial?.last ?? "No quotes yet",
-				tier: v.trade ? (initial?.tier || "Starter · no discount yet") : "",
+				tier: v.trade ? initial?.tier || "Starter · no discount yet" : "",
 			});
 		} finally {
 			setSubmitting(false);

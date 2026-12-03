@@ -48,7 +48,7 @@ async function notifyOwners(
 	excludeUserId: string,
 ) {
 	await notifyRoles(
-		["md", "gm"],
+		["superadmin"],
 		{ ...payload, href: "/finance", entityType: "expense" },
 		excludeUserId,
 	);

@@ -73,7 +73,9 @@ export default function CostRequestsPageContent({
 	const [prevInitialRequestId, setPrevInitialRequestId] = useState(initialRequestId);
 	if (initialRequestId !== prevInitialRequestId) {
 		setPrevInitialRequestId(initialRequestId);
-		const match = initialRequestId ? requests.find((r) => r.id === initialRequestId) : undefined;
+		const match = initialRequestId
+			? requests.find((r) => r.id === initialRequestId)
+			: undefined;
 		if (match) {
 			setSelected(match.id);
 			if (match.status !== "open" && filter === "open") {

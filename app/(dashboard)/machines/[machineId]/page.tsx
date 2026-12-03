@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import PageWrapper from "@/components/layout/pageWrapper";
 import MachineDetailView from "@/components/machines/machineDetailView";
 import { getMachine } from "@/lib/data/machines";
-import { isOwnerAppRole } from "@/lib/roles";
+import { isSuperadmin } from "@/lib/roles";
 import { requireRouteAccess } from "@/lib/session";
 
 export async function generateMetadata({
@@ -30,7 +30,7 @@ export default async function MachinePage({ params }: PageProps<"/machines/[mach
 				viewer={{
 					name: user.name,
 					seesCost: user.roleKey !== "production",
-					canDelete: isOwnerAppRole(user.roleKey),
+					canDelete: isSuperadmin(user.roleKey),
 				}}
 			/>
 		</PageWrapper>

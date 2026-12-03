@@ -1,6 +1,6 @@
 import { Suspense, type ReactNode } from "react";
 import PageTitle from "@/components/layout/pageTitle";
-import { canAccessRoute, isOwnerAppRole } from "@/lib/roles";
+import { canAccessRoute, isSuperadmin } from "@/lib/roles";
 import { SETTINGS_GROUPS } from "@/components/settings/settingsSections";
 import SettingsNav from "@/components/settings/settingsNav";
 import { getCurrentUser } from "@/lib/session";
@@ -16,7 +16,7 @@ async function SettingsShell({ children }: { children: ReactNode }) {
 			<PageTitle
 				pageTitle="Settings"
 				pageDescription={
-					isOwnerAppRole(user.roleKey)
+					isSuperadmin(user.roleKey)
 						? "Your account and how the company runs."
 						: seesCompany
 							? "Your account, plus the company settings used on every quote and invoice. Only the MD or GM can change those."

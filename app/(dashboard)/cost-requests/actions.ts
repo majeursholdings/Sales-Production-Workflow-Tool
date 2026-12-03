@@ -53,7 +53,7 @@ async function notifyReviewers(
 	const { data: roleRows } = await admin
 		.from("user_roles")
 		.select("user_id")
-		.in("role", ["procurement", "md", "gm"]);
+		.in("role", ["procurement", "superadmin"]);
 	const ids = [...new Set((roleRows ?? []).map((r) => r.user_id as string))].filter(
 		(uid) => uid !== excludeUserId,
 	);

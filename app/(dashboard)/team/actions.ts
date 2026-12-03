@@ -14,7 +14,14 @@ import { getPendingInvite, hasPendingInvite, sendInvite } from "@/lib/invites";
 import { isAccountLocked } from "@/lib/loginLock";
 import { joinName } from "@/lib/names";
 import { nameSchemaParts } from "@/lib/nameSchema";
-import { APP_ROLES, ROLE_LABELS, isAppRole, isOwnerAppRole, type AppRole } from "@/lib/roles";
+import {
+	TEAM_ROLES,
+	accessFor,
+	isAppRole,
+	isSuperadmin,
+	roleLabel,
+	type AppRole,
+} from "@/lib/roles";
 import {
 	provisionInvitedAccount,
 	syncLinkedStaffContact,
@@ -32,7 +39,8 @@ export type TeamActionResult<T = undefined> =
 			: { ok: true; data: T; warning?: string })
 	| { ok: false; message: string };
 
-const roleSchema = z.enum(APP_ROLES);
+// What was picked: MD, GM (both superadmin) or another role
+const roleSchema = z.enum(TEAM_ROLES);
 
 const staffLinkSchema = z.object({
 	team: z.enum(["Production", "Non-production"]),
@@ -253,7 +261,8 @@ export async function updateTeamMemberAction(
 		};
 	}
 
-	const { userId, title, firstName, surname, phone, role } = parsed.data;
+	const { userId, title, firstName, surname, phone, role: teamRole } = parsed.data;
+	const { role, jobTitle } = accessFor(teamRole);
 	const fullName = joinName({ firstName, surname });
 	const supabase = await createClient();
 
@@ -261,7 +270,7 @@ export async function updateTeamMemberAction(
 		supabase
 			.from("profiles")
 			.select(
-				"id, title, first_name, surname, full_name, email, phone, avatar_url, is_active, created_at",
+				"id, title, first_name, surname, full_name, email, phone, avatar_url, is_active, job_title, created_at",
 			)
 			.eq("id", userId)
 			.single(),
@@ -274,10 +283,12 @@ export async function updateTeamMemberAction(
 
 	const previousRole = (existingRole?.role as AppRole | undefined) ?? null;
 
-	// Never leave the workspace without an active MD or GM.
-	if (previousRole && isOwnerAppRole(previousRole) && !isOwnerAppRole(role)) {
+	const previousJobTitle = (existingProfile.job_title as string | null) ?? null;
+
+	// Never leave the workspace without an active superadmin (MD or GM).
+	if (previousRole && isSuperadmin(previousRole) && !isSuperadmin(role)) {
 		const [{ data: owners }, { data: activeProfiles }] = await Promise.all([
-			supabase.from("user_roles").select("user_id").in("role", ["md", "gm"]),
+			supabase.from("user_roles").select("user_id").in("role", ["superadmin"]),
 			supabase.from("profiles").select("id").eq("is_active", true),
 		]);
 		const activeSet = new Set((activeProfiles ?? []).map((p) => p.id as string));
@@ -290,14 +301,21 @@ export async function updateTeamMemberAction(
 			return {
 				ok: false,
 				message:
-					"At least one active Managing Director or General Manager must remain assigned.",
+					"At least one active Managing Director or General Manager (superadmin) must remain assigned.",
 			};
 		}
 	}
 
 	const { error: profileError } = await supabase
 		.from("profiles")
-		.update({ full_name: fullName, title, first_name: firstName, surname, phone })
+		.update({
+			full_name: fullName,
+			title,
+			first_name: firstName,
+			surname,
+			phone,
+			job_title: jobTitle,
+		})
 		.eq("id", userId);
 
 	if (profileError) {
@@ -329,6 +347,7 @@ export async function updateTeamMemberAction(
 		// When changing another user's role, revoke existing sessions so stale JWTs
 		// are cleared immediately (RLS and session_state also enforce the live DB role).
 		if (previousRole !== role && userId !== actor.id) {
+			// (MD ↔ GM is the same access, so sessions stay.)
 			const { error: revokeError } = await admin.rpc("revoke_user_sessions", {
 				p_user_id: userId,
 			});
@@ -352,7 +371,10 @@ export async function updateTeamMemberAction(
 
 	await writeUserAuditLog({
 		actorId: actor.id,
-		action: previousRole !== role ? "user.role_changed" : "user.updated",
+		action:
+			previousRole !== role || previousJobTitle !== jobTitle
+				? "user.role_changed"
+				: "user.updated",
 		entityId: userId,
 		oldValues: {
 			title: existingProfile.title,
@@ -361,6 +383,7 @@ export async function updateTeamMemberAction(
 			full_name: existingProfile.full_name,
 			phone: existingProfile.phone,
 			role: previousRole,
+			job_title: previousJobTitle,
 		},
 		newValues: {
 			title,
@@ -369,6 +392,7 @@ export async function updateTeamMemberAction(
 			full_name: fullName,
 			phone,
 			role,
+			job_title: jobTitle,
 		},
 	});
 
@@ -402,7 +426,7 @@ export async function updateTeamMemberAction(
 			email: existingProfile.email,
 			phone,
 			avatarUrl: existingProfile.avatar_url ?? "",
-			role,
+			role: teamRole,
 			isActive: existingProfile.is_active,
 			locked,
 			invitePending: pendingInvite !== null,
@@ -436,7 +460,7 @@ export async function setTeamMemberActiveAction(
 	const supabase = await createClient();
 	if (!isActive) {
 		const [{ data: owners }, { data: activeProfiles }] = await Promise.all([
-			supabase.from("user_roles").select("user_id").in("role", ["md", "gm"]),
+			supabase.from("user_roles").select("user_id").in("role", ["superadmin"]),
 			supabase.from("profiles").select("id").eq("is_active", true),
 		]);
 		const isTargetOwner = (owners ?? []).some((r) => r.user_id === userId);
@@ -449,7 +473,7 @@ export async function setTeamMemberActiveAction(
 				return {
 					ok: false,
 					message:
-						"At least one active Managing Director or General Manager must remain active.",
+						"At least one active Managing Director or General Manager (superadmin) must remain active.",
 				};
 			}
 		}
@@ -638,7 +662,11 @@ export async function resendInviteAction(
 	const admin = createAdminClient();
 	const [{ data }, { data: profile }, { data: roleRow }] = await Promise.all([
 		admin.auth.admin.getUserById(parsed.data),
-		admin.from("profiles").select("full_name, is_active").eq("id", parsed.data).maybeSingle(),
+		admin
+			.from("profiles")
+			.select("full_name, is_active, job_title")
+			.eq("id", parsed.data)
+			.maybeSingle(),
 		admin.from("user_roles").select("role").eq("user_id", parsed.data).maybeSingle(),
 	]);
 	const user = data.user;
@@ -650,7 +678,9 @@ export async function resendInviteAction(
 		return { ok: false, message: "They've already set up their account." };
 	}
 
-	const assignedRole = isAppRole(roleRow?.role) ? ROLE_LABELS[roleRow.role] : undefined;
+	const assignedRole = isAppRole(roleRow?.role)
+		? roleLabel(roleRow.role, profile.job_title as string | null)
+		: undefined;
 	const sent = await sendInvite(user.id, user.email, profile.full_name ?? "", {
 		invitedBy: { name: actor.name, role: actor.role },
 		assignedRole,

@@ -28,16 +28,18 @@ const typeSchema = z.object({
 	buildNotes: z.string().trim().max(2000).default(""),
 	leadTime: z.string().trim().max(120).default(""),
 	standardSize: z.string().trim().max(120).default(""),
-	cratePieces: z.number().int().min(1, "Pieces per crate must be at least 1").max(1000).default(1),
+	cratePieces: z
+		.number()
+		.int()
+		.min(1, "Pieces per crate must be at least 1")
+		.max(1000)
+		.default(1),
 	status: z.enum(["draft", "published"]),
 	photos: z
 		.array(
 			z
 				.string()
-				.refine(
-					(u) => isValidStorageUrl(u, "furniture"),
-					"Invalid furniture photo URL.",
-				),
+				.refine((u) => isValidStorageUrl(u, "furniture"), "Invalid furniture photo URL."),
 		)
 		.max(6)
 		.default([]),
@@ -81,11 +83,7 @@ async function notifyRoles(
 	},
 	excludeUserId: string,
 ) {
-	await sendRoleNotifications(
-		roles,
-		{ ...payload, entityType: "furniture_type" },
-		excludeUserId,
-	);
+	await sendRoleNotifications(roles, { ...payload, entityType: "furniture_type" }, excludeUserId);
 }
 
 const friendly = (message: string) =>
@@ -243,7 +241,7 @@ export async function saveFurnitureTypeAction(
 	await Promise.all([
 		!costEditor
 			? notifyRoles(
-					["md", "gm"],
+					["superadmin"],
 					{
 						eventId: "furniture_type_cost_review",
 						title: `Review costs on ${input.name}`,

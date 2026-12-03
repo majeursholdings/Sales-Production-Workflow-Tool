@@ -104,7 +104,11 @@ export default function RateMaterialDrawer({
 			defaultValue: String(link.price),
 			validation: {
 				validate: (v: string) => {
-					const n = Number(String(v ?? "").replace(/,/g, "").trim());
+					const n = Number(
+						String(v ?? "")
+							.replace(/,/g, "")
+							.trim(),
+					);
 					return (Number.isFinite(n) && n > 0) || "Enter a price above ₦0";
 				},
 			},
@@ -181,7 +185,11 @@ export default function RateMaterialDrawer({
 				className="flex flex-col gap-5"
 				onSubmit={handleSubmit((v) =>
 					onSave({
-						price: Number(String(v.price ?? "").replace(/,/g, "").trim()),
+						price: Number(
+							String(v.price ?? "")
+								.replace(/,/g, "")
+								.trim(),
+						),
 						leadDays: Number(v.leadDays),
 						minOrder: v.minOrder.trim() || "—",
 						ratingNote: v.note?.trim() ?? "",

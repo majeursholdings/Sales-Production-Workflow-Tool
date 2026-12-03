@@ -1,13 +1,4 @@
-import {
-	Archive,
-	Armchair,
-	BedDouble,
-	Lamp,
-	Monitor,
-	Package,
-	Sofa,
-	Table,
-} from "lucide-react";
+import { Archive, Armchair, BedDouble, Lamp, Monitor, Package, Sofa, Table } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
@@ -23,8 +14,7 @@ const ICONS: [RegExp, ReactNode][] = [
 ];
 const FALLBACK = <Package />;
 
-const iconFor = (category: string) =>
-	ICONS.find(([re]) => re.test(category))?.[1] ?? FALLBACK;
+const iconFor = (category: string) => ICONS.find(([re]) => re.test(category))?.[1] ?? FALLBACK;
 
 /** A type's cover photo, or an icon for its category when it has none. */
 export default function TypePhoto({

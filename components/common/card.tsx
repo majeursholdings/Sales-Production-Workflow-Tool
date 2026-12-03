@@ -107,11 +107,7 @@ export function Avatar({
 				)}
 			>
 				{/* eslint-disable-next-line @next/next/no-img-element */}
-				<img
-					src={src}
-					alt={alt ?? ""}
-					className="size-full object-cover"
-				/>
+				<img src={src} alt={alt ?? ""} className="size-full object-cover" />
 			</span>
 		);
 	}

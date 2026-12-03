@@ -1,11 +1,11 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import {
-	ROLE_LABELS,
 	canAccessRoute,
 	hasPermission,
 	isAppRole,
-	isOwnerAppRole,
+	isSuperadmin,
+	roleLabel,
 	type AppPermission,
 	type AppRole,
 } from "@/lib/roles";
@@ -20,9 +20,11 @@ export type SessionUser = {
 	name: string;
 	phone: string;
 	avatarUrl: string;
-	/** Canonical database role enum key (e.g. "md", "accounting"). */
+	/** Database role (e.g. "superadmin", "accounting"). */
 	roleKey: AppRole;
-	/** Human-readable role label (drives nav & dashboard helpers). */
+	/** A superadmin's job title: "md" or "gm"; null for other roles. */
+	jobTitle: string | null;
+	/** Human-readable role label ("Managing Director", "Sales"). */
 	role: string;
 	isActive: boolean;
 	/** Unlocked after a 5-failure lockout; user must complete review on /settings/security. */
@@ -81,6 +83,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 	let profilePhone = state.profile.phone;
 	let profileAvatarUrl = state.profile.avatarUrl;
 	let dbRole: unknown = state.role;
+	let jobTitle: string | null = state.jobTitle;
 
 	// Backwards-compatible fallback when running against a database before
 	// the consolidated session_state migration has been applied.
@@ -88,7 +91,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 		const [{ data: profile }, { data: roleRow }] = await Promise.all([
 			supabase
 				.from("profiles")
-				.select("full_name, email, phone, avatar_url, is_active")
+				.select("full_name, email, phone, avatar_url, is_active, job_title")
 				.eq("id", userId)
 				.maybeSingle(),
 			supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
@@ -101,6 +104,7 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 		profilePhone = profile?.phone ?? null;
 		profileAvatarUrl = profile?.avatar_url ?? null;
 		dbRole = roleRow?.role ?? null;
+		jobTitle = (profile?.job_title as string | null | undefined) ?? null;
 	}
 
 	// Only trust database user_roles or admin-only app_metadata (never user_metadata).
@@ -131,7 +135,8 @@ export const getOptionalUser = cache(async (): Promise<SessionUser | null> => {
 		phone: profilePhone || "",
 		avatarUrl: profileAvatarUrl || "",
 		roleKey: rawRole,
-		role: ROLE_LABELS[rawRole],
+		jobTitle: rawRole === "superadmin" ? jobTitle : null,
+		role: roleLabel(rawRole, jobTitle),
 		isActive: state.active,
 		lockoutReview: state.lockoutReview,
 		unreadNotificationsCount: state.unreadNotificationsCount,
@@ -178,10 +183,10 @@ export async function requirePermission(permission: AppPermission): Promise<Sess
 	return user;
 }
 
-/** Require MD or GM (superadmin) role. */
+/** Require a superadmin (the MD or GM). */
 export async function requireOwner(): Promise<SessionUser> {
 	const user = await getCurrentUser();
-	if (!isOwnerAppRole(user.roleKey)) {
+	if (!isSuperadmin(user.roleKey)) {
 		redirect("/unauthorized");
 	}
 	return user;

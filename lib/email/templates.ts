@@ -434,14 +434,22 @@ export function purchaseOrderSupplierEmail({
 	deliverTo: string;
 	paymentTerms: string;
 	note?: string;
-	lines: { sku: string; name: string; qtyLabel: string; unitCostFormatted: string; totalFormatted: string }[];
+	lines: {
+		sku: string;
+		name: string;
+		qtyLabel: string;
+		unitCostFormatted: string;
+		totalFormatted: string;
+	}[];
 	totalFormatted: string;
 	company: CompanyDetails;
 	signature: string;
 }): Email {
 	const brand = company.tradingName || "Majeurs";
 	const footer = companyFooterLines(company);
-	const greeting = contactName?.trim() ? `Hello ${contactName.trim()},` : `Hello ${supplierName},`;
+	const greeting = contactName?.trim()
+		? `Hello ${contactName.trim()},`
+		: `Hello ${supplierName},`;
 
 	const itemsHtml = lines
 		.map(
@@ -450,7 +458,10 @@ export function purchaseOrderSupplierEmail({
 		)
 		.join("");
 	const itemsText = lines
-		.map((l) => `- ${l.name} (${l.sku}) × ${l.qtyLabel} @ ${l.unitCostFormatted} = ${l.totalFormatted}`)
+		.map(
+			(l) =>
+				`- ${l.name} (${l.sku}) × ${l.qtyLabel} @ ${l.unitCostFormatted} = ${l.totalFormatted}`,
+		)
 		.join("\n");
 
 	const metaLines = [
@@ -518,7 +529,12 @@ export function notificationEmail({
 			`${paragraphs(body)}${link ? button(link, "Open in app") : ""}${muted("Manage these alerts in Settings → Notifications.")}`,
 			brand,
 		),
-		text: [title, body, link ? `Open: ${link}` : "", "Manage alerts in Settings → Notifications."]
+		text: [
+			title,
+			body,
+			link ? `Open: ${link}` : "",
+			"Manage alerts in Settings → Notifications.",
+		]
 			.filter(Boolean)
 			.join("\n\n"),
 	};

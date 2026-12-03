@@ -39,9 +39,7 @@ export default function FurnitureTypesView({
 	const partCounts = Object.fromEntries(
 		Object.values(templates).map((t) => [t.typeId, t.parts.length]),
 	);
-	const covers = Object.fromEntries(
-		Object.values(templates).map((t) => [t.typeId, t.photos[0]]),
-	);
+	const covers = Object.fromEntries(Object.values(templates).map((t) => [t.typeId, t.photos[0]]));
 
 	return (
 		<>

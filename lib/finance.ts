@@ -307,8 +307,7 @@ export function breakdown(entries: FinanceEntry[], kind: EntryKind): CategoryRow
 		.sort((a, b) => b.amount - a.amount);
 }
 
-const vatIn = (amount: number, rate: number) =>
-	rate > 0 ? amount - amount / (1 + rate) : 0;
+const vatIn = (amount: number, rate: number) => (rate > 0 ? amount - amount / (1 + rate) : 0);
 
 export function vatSummary(entries: FinanceEntry[], defaultVatRate = VAT_RATE) {
 	const collected = entries

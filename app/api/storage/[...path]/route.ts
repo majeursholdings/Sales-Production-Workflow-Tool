@@ -66,7 +66,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
 
 	// Only ever serve allow-listed raster image types inline; anything else downloads.
 	const fromName = resolvePhotoType({ name: filename, type: "" })?.mime;
-	const fromBlob = blob.type ? resolvePhotoType({ name: filename, type: blob.type })?.mime : undefined;
+	const fromBlob = blob.type
+		? resolvePhotoType({ name: filename, type: blob.type })?.mime
+		: undefined;
 	const safeMime = fromBlob && fromBlob === blob.type ? fromBlob : fromName;
 
 	return new NextResponse(blob, {

@@ -53,11 +53,7 @@ export default function ItemsStep({
 	const router = useRouter();
 	const draft = useQuoteDraft();
 	const { catalog, rates, projectCostOptions } = setup;
-	const pricing = priceQuote(
-		canGiveDiscount ? draft : { ...draft, discount: 0 },
-		catalog,
-		rates,
-	);
+	const pricing = priceQuote(canGiveDiscount ? draft : { ...draft, discount: 0 }, catalog, rates);
 	const { client, currency } = draft;
 	const isTrade = client?.type === "Trade";
 	const money = (n: number) => formatMoney(n, currency, rates.usdRate, rates.usdRounding);
@@ -206,7 +202,9 @@ export default function ItemsStep({
 								size="sm"
 								onClick={() =>
 									updateDraft((d) => ({
-										items: d.items.filter((id) => !pricing.missing.includes(id)),
+										items: d.items.filter(
+											(id) => !pricing.missing.includes(id),
+										),
 									}))
 								}
 							>
@@ -229,7 +227,9 @@ export default function ItemsStep({
 									Add furniture item
 								</Button>
 							) : (
-								<LinkButton href="/furniture-types">Go to Furniture types</LinkButton>
+								<LinkButton href="/furniture-types">
+									Go to Furniture types
+								</LinkButton>
 							)}
 						</Card>
 					)}
@@ -632,7 +632,10 @@ export default function ItemsStep({
 										min={0}
 										onChange={(n) =>
 											updateDraft({
-												discount: Math.max(0, Math.min(rates.maxDiscount, n)),
+												discount: Math.max(
+													0,
+													Math.min(rates.maxDiscount, n),
+												),
 											})
 										}
 										format={(n) => (n ? `${n}%` : "None")}

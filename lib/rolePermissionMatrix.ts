@@ -10,7 +10,7 @@ export const MATRIX_ROLE_GROUPS = [
 ] as const;
 
 const GROUP_REPRESENTATIVE_ROLES: readonly (readonly AppRole[])[] = [
-	["md", "gm"],
+	["superadmin"],
 	["accounting"],
 	["customer_care", "sales"],
 	["procurement"],
@@ -34,16 +34,11 @@ const MATRIX_RULES: readonly { permission: string; evaluate: RuleEvaluator }[] =
 	{
 		permission: "See all quotes",
 		evaluate: (has) =>
-			has("quotes.send_any")
-				? YES
-				: has("quotes.create")
-					? "View only, with creator"
-					: NO,
+			has("quotes.send_any") ? YES : has("quotes.create") ? "View only, with creator" : NO,
 	},
 	{
 		permission: "Create and send quotes",
-		evaluate: (has) =>
-			has("quotes.create") ? YES : has("quotes.send_any") ? "Send only" : NO,
+		evaluate: (has) => (has("quotes.create") ? YES : has("quotes.send_any") ? "Send only" : NO),
 	},
 	{
 		permission: "See part costs and margins",

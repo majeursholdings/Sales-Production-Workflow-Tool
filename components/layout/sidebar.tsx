@@ -1,5 +1,6 @@
 "use client";
 
+import type { AppRole } from "@/lib/roles";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { useSidebarCollapsed } from "@/lib/use-sidebar-collapsed";
@@ -11,7 +12,10 @@ import SidebarHeader from "./sidebarHeader";
 
 export type SidebarProps = {
 	userName: string;
+	/** Role label shown under the name ("Managing Director", "Sales"). */
 	userRole: string;
+	/** Role that decides the navigation. */
+	userRoleKey: AppRole;
 	userAvatarUrl?: string;
 	unreadNotificationsCount?: number;
 	/** Items waiting on the user, keyed by nav item (e.g. { requests: 2 }). */
@@ -22,6 +26,7 @@ export type SidebarProps = {
 export default function Sidebar({
 	userName,
 	userRole,
+	userRoleKey,
 	userAvatarUrl,
 	unreadNotificationsCount = 0,
 	counts = {},
@@ -29,7 +34,7 @@ export default function Sidebar({
 	const pathname = usePathname();
 	const { resolvedTheme } = useTheme();
 	const [collapsed, setCollapsed] = useSidebarCollapsed();
-	const { groups } = getNavForRole(userRole);
+	const { groups } = getNavForRole(userRoleKey);
 
 	return (
 		<nav

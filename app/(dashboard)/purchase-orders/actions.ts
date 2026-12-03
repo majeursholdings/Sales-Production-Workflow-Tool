@@ -17,7 +17,7 @@ import {
 	unitQty,
 	type POStatus,
 } from "@/lib/purchaseOrders";
-import { isOwnerAppRole, type AppRole } from "@/lib/roles";
+import { isSuperadmin, type AppRole } from "@/lib/roles";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
@@ -175,7 +175,7 @@ async function notifyApprovers(
 	actorId: string,
 	actorName: string,
 ) {
-	const owners = await activeUsersByRoles(["md", "gm"]);
+	const owners = await activeUsersByRoles(["superadmin"]);
 	await Promise.all(
 		owners
 			.filter((o) => o.id !== actorId)
@@ -623,7 +623,7 @@ export async function approvePurchaseOrderAction(
 	options?: { sendEmail?: boolean },
 ): Promise<ActionResult<{ emailSent?: boolean; emailError?: string }>> {
 	const actor = await userWith("purchase_orders.edit");
-	if (!actor || !isOwnerAppRole(actor.roleKey)) {
+	if (!actor || !isSuperadmin(actor.roleKey)) {
 		return fail("Only the MD or GM can approve purchase orders.");
 	}
 
@@ -730,7 +730,7 @@ export async function returnPurchaseOrderToDraftAction(
 	reason?: string,
 ): Promise<ActionResult> {
 	const actor = await userWith("purchase_orders.edit");
-	if (!actor || !isOwnerAppRole(actor.roleKey)) {
+	if (!actor || !isSuperadmin(actor.roleKey)) {
 		return fail("Only the MD or GM can return purchase orders to draft.");
 	}
 

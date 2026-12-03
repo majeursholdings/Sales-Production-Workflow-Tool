@@ -126,10 +126,7 @@ function ClientDetails({
 						Edit details
 					</Button>
 				)}
-				<LinkButton
-					size="sm"
-					href={`/quotes?search=${encodeURIComponent(c.name)}`}
-				>
+				<LinkButton size="sm" href={`/quotes?search=${encodeURIComponent(c.name)}`}>
 					<FileText />
 					View quotes
 				</LinkButton>

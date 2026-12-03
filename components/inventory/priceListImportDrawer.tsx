@@ -39,7 +39,10 @@ function parseCsv(text: string): string[][] {
 	let cell = "";
 	let inQuotes = false;
 
-	const src = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	const src = text
+		.replace(/^\uFEFF/, "")
+		.replace(/\r\n/g, "\n")
+		.replace(/\r/g, "\n");
 	for (let i = 0; i < src.length; i++) {
 		const ch = src[i];
 		if (inQuotes) {
@@ -73,7 +76,9 @@ function parseCsv(text: string): string[][] {
 const normalizeHeader = (h: string) => h.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const parseNum = (v: string | undefined) => {
-	const cleaned = String(v ?? "").replace(/[₦,\s]/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/[₦,\s]/g, "")
+		.trim();
 	if (!cleaned) return undefined;
 	const n = Number(cleaned);
 	return Number.isFinite(n) ? n : NaN;
@@ -94,7 +99,9 @@ function parsePriceListCsv(
 	if (matrix.length < 2) {
 		return {
 			valid: [],
-			issues: [{ rowNum: 1, reason: "CSV must include a header row and at least one data row." }],
+			issues: [
+				{ rowNum: 1, reason: "CSV must include a header row and at least one data row." },
+			],
 		};
 	}
 
@@ -106,7 +113,9 @@ function parsePriceListCsv(
 	if (idxSku === -1 || idxCost === -1) {
 		return {
 			valid: [],
-			issues: [{ rowNum: 1, reason: 'Header row must include "sku" and "unit_cost" columns.' }],
+			issues: [
+				{ rowNum: 1, reason: 'Header row must include "sku" and "unit_cost" columns.' },
+			],
 		};
 	}
 
@@ -138,7 +147,10 @@ function parsePriceListCsv(
 			continue;
 		}
 		if (archivedSkus.has(sku)) {
-			issues.push({ rowNum, reason: `${sku}: belongs to an archived part (restore it first).` });
+			issues.push({
+				rowNum,
+				reason: `${sku}: belongs to an archived part (restore it first).`,
+			});
 			continue;
 		}
 
@@ -286,7 +298,12 @@ export default function PriceListImportDrawer({
 			}}
 			footer={
 				<>
-					<Button variant="ghost" size="sm" onClick={downloadTemplate} disabled={submitting}>
+					<Button
+						variant="ghost"
+						size="sm"
+						onClick={downloadTemplate}
+						disabled={submitting}
+					>
 						<Download aria-hidden="true" />
 						Download template
 					</Button>

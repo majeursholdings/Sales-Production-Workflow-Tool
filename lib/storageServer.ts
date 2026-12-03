@@ -1,16 +1,17 @@
-import {
-	PROJECT_MEDIA_BUCKET,
-	objectPathFromUrl,
-	type StorageFolder,
-} from "@/lib/storage";
+import { PROJECT_MEDIA_BUCKET, objectPathFromUrl, type StorageFolder } from "@/lib/storage";
 import { hasPermission, isAppRole, type AppRole } from "@/lib/roles";
 import type { createClient } from "@/utils/supabase/server";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
 
 /** Roles whose routes show machine / job card photos, and cost request photos (mirrors ROUTE_ROLE_RULES). */
-const WORKSHOP_ROLES: readonly AppRole[] = ["md", "gm", "procurement", "production"];
-const COST_REQUEST_ROLES: readonly AppRole[] = ["md", "gm", "procurement", "sales", "customer_care"];
+const WORKSHOP_ROLES: readonly AppRole[] = ["superadmin", "procurement", "production"];
+const COST_REQUEST_ROLES: readonly AppRole[] = [
+	"superadmin",
+	"procurement",
+	"sales",
+	"customer_care",
+];
 
 /** Mirrors the `storage.objects` INSERT/DELETE RLS rules for fast server-side checks. */
 export function canUploadToFolder(role: AppRole, folder: StorageFolder): boolean {

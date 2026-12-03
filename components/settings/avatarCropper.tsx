@@ -180,7 +180,7 @@ export default function AvatarCropper({
 					{/* Circular avatar framing guide inside the square crop */}
 					<div
 						aria-hidden="true"
-						className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-white/80 shadow-[0_0_0_999px_rgba(0,0,0,0.35)]"
+						className="pointer-events-none absolute inset-0 rounded-full shadow-[0_0_0_999px_rgba(0,0,0,0.35)] ring-2 ring-white/80"
 					/>
 				</div>
 

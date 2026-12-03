@@ -154,8 +154,8 @@ export default function VerifyForm({ available }: { available: TwoStepMethods })
 					Didn&apos;t get it? Check spam, or{" "}
 					<TextButton onClick={resend} disabled={pending || actionBusy}>
 						send a new code
-					</TextButton>.
-					{resent && <span role="status"> New code sent.</span>}
+					</TextButton>
+					.{resent && <span role="status"> New code sent.</span>}
 				</AuthNote>
 			)}
 			{otherMethods.length > 0 && (

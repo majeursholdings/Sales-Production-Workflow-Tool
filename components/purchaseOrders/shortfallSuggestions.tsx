@@ -196,9 +196,8 @@ export default function ShortfallSuggestions({
 	creating: boolean;
 	onCreate: () => void;
 }) {
-	const draftCount = new Set(
-		suggestions.filter((s) => s.supplierId).map((s) => s.supplierId),
-	).size;
+	const draftCount = new Set(suggestions.filter((s) => s.supplierId).map((s) => s.supplierId))
+		.size;
 	const onlySupplier = suggestions.filter((s) => s.supplierId && s.supplierCount <= 1);
 	const missingSupplierCount = suggestions.filter((s) => !s.supplierId).length;
 

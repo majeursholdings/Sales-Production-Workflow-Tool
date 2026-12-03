@@ -1,3 +1,4 @@
+import type { AppRole } from "@/lib/roles";
 import {
 	Armchair,
 	Bot,
@@ -106,15 +107,18 @@ export const NAV_GROUPS: NavGroup[] = [
 
 const ALL_KEYS = Object.keys(NAV_ITEMS) as NavKey[];
 
-// First matching role wins. Roles are matched against the user's role label.
-const ROLE_ACCESS: Array<{ match: RegExp; allowed: NavKey[]; tabs: NavKey[] }> = [
-	{
-		match: /director|general manager|md|gm/i,
+const QUOTE_MAKER_ACCESS: { allowed: NavKey[]; tabs: NavKey[] } = {
+	allowed: ["dashboard", "quotes", "clients", "types"],
+	tabs: ["dashboard", "quotes", "clients", "types"],
+};
+
+/** What each role sees in the navigation. */
+const ROLE_ACCESS: Record<AppRole, { allowed: NavKey[]; tabs: NavKey[] }> = {
+	superadmin: {
 		allowed: ALL_KEYS,
 		tabs: ["dashboard", "quotes", "finance", "workOrders"],
 	},
-	{
-		match: /accounting/i,
+	accounting: {
 		allowed: [
 			"dashboard",
 			"quotes",
@@ -129,8 +133,7 @@ const ROLE_ACCESS: Array<{ match: RegExp; allowed: NavKey[]; tabs: NavKey[] }> =
 		],
 		tabs: ["dashboard", "quotes", "finance", "invoices"],
 	},
-	{
-		match: /procurement/i,
+	procurement: {
 		allowed: [
 			"dashboard",
 			"workOrders",
@@ -143,20 +146,16 @@ const ROLE_ACCESS: Array<{ match: RegExp; allowed: NavKey[]; tabs: NavKey[] }> =
 		],
 		tabs: ["dashboard", "requests", "inventory", "purchaseOrders"],
 	},
-	{
-		match: /production/i,
+	production: {
 		allowed: ["dashboard", "workOrders", "types", "machines", "inventory"],
 		tabs: ["dashboard", "workOrders", "types", "inventory"],
 	},
-	{
-		match: /.*/,
-		allowed: ["dashboard", "quotes", "clients", "types"],
-		tabs: ["dashboard", "quotes", "clients", "types"],
-	},
-];
+	sales: QUOTE_MAKER_ACCESS,
+	customer_care: QUOTE_MAKER_ACCESS,
+};
 
-export function getNavForRole(role: string) {
-	const access = ROLE_ACCESS.find((a) => a.match.test(role))!;
+export function getNavForRole(role: AppRole) {
+	const access = ROLE_ACCESS[role];
 	const groups = NAV_GROUPS.map((g) => ({
 		label: g.label,
 		keys: g.keys.filter((k) => access.allowed.includes(k)),
@@ -167,9 +166,4 @@ export function getNavForRole(role: string) {
 
 export function isActive(pathname: string, href: string) {
 	return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
-}
-
-/** MD / GM level: the only roles that can change company-wide settings. */
-export function isOwnerRole(role: string) {
-	return ROLE_ACCESS[0].match.test(role);
 }

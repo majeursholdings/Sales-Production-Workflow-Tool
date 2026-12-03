@@ -1,6 +1,6 @@
 import dayjs from "dayjs";
 import { parseAddress, type PostalAddress } from "@/lib/address";
-import type { AppRole } from "@/lib/roles";
+import { isSuperadmin, type AppRole } from "@/lib/roles";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -222,7 +222,7 @@ export function parseCompanyAddresses(raw: unknown): CompanyAddress[] {
 
 /** Whether `role` is allowed to apply a general discount under Settings → Trade program. */
 export function canGiveGeneralDiscount(role: AppRole, who: GeneralDiscount["who"]): boolean {
-	if (role === "md" || role === "gm") return true;
+	if (isSuperadmin(role)) return true;
 	if (who === "sales") return role === "sales";
 	if (who === "care-and-sales") return role === "sales" || role === "customer_care";
 	return false;

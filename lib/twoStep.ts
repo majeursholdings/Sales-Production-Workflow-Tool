@@ -32,6 +32,8 @@ export type SessionState = {
 		avatarUrl: string | null;
 	};
 	role: string | null;
+	/** A superadmin's job title (md or gm), for display. */
+	jobTitle: string | null;
 	unreadNotificationsCount: number;
 };
 
@@ -51,6 +53,7 @@ type RawState = {
 	phone?: string | null;
 	avatarUrl?: string | null;
 	role?: string | null;
+	jobTitle?: string | null;
 	unreadNotificationsCount?: number | null;
 };
 
@@ -112,6 +115,7 @@ export async function sessionState(
 			avatarUrl: typeof raw.avatarUrl === "string" ? raw.avatarUrl : null,
 		},
 		role: typeof raw.role === "string" ? raw.role : null,
+		jobTitle: typeof raw.jobTitle === "string" ? raw.jobTitle : null,
 		unreadNotificationsCount:
 			typeof raw.unreadNotificationsCount === "number" &&
 			Number.isFinite(raw.unreadNotificationsCount)

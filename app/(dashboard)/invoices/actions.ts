@@ -80,7 +80,7 @@ export async function recordInvoicePaymentAction(
 
 	if (balance === 0) {
 		await notifyRoles(
-			["production", "sales", "customer_care", "md", "gm"],
+			["production", "sales", "customer_care", "superadmin"],
 			{
 				eventId: "invoice_paid_in_full",
 				title: `Invoice ${invoiceNumber} paid in full`,
@@ -93,7 +93,7 @@ export async function recordInvoicePaymentAction(
 		);
 	} else {
 		await notifyRoles(
-			["sales", "customer_care", "md", "gm"],
+			["sales", "customer_care", "superadmin"],
 			{
 				eventId: "invoice_part_payment",
 				title: `Payment recorded on ${invoiceNumber}`,

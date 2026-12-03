@@ -95,9 +95,7 @@ export default function PricingContent({
 
 	const handleCategorySaved = (cat: MarkupCategory, historyEntry: PricingChange | null) => {
 		const isEdit = drawer !== null && drawer !== "new";
-		setRows((list) =>
-			isEdit ? list.map((c) => (c.id === cat.id ? cat : c)) : [...list, cat],
-		);
+		setRows((list) => (isEdit ? list.map((c) => (c.id === cat.id ? cat : c)) : [...list, cat]));
 		setSaved((s) => ({ ...s, [cat.id]: cat.markup }));
 		setDraft((d) => ({ ...d, [cat.id]: cat.markup }));
 		if (historyEntry) {

@@ -272,7 +272,9 @@ export default function RequestDetail({
 						<div>
 							<dt className="text-small text-fg-tertiary">Size · quantity</dt>
 							<dd>
-								{request.size ? `${request.size} · ${request.quantity}` : request.quantity}
+								{request.size
+									? `${request.size} · ${request.quantity}`
+									: request.quantity}
 							</dd>
 						</div>
 						<div className="col-span-2">

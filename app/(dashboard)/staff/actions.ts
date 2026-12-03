@@ -10,7 +10,7 @@ import {
 } from "@/components/forms/form.validators";
 import { joinName } from "@/lib/names";
 import { nameSchemaParts } from "@/lib/nameSchema";
-import { APP_ROLES, isOwnerAppRole, type AppRole } from "@/lib/roles";
+import { TEAM_ROLES, isSuperadmin, type TeamRole } from "@/lib/roles";
 import {
 	checkCanDeactivateUser,
 	deactivateUserAccount,
@@ -62,7 +62,8 @@ const staffSchema = z.object({
 	notes: z.string().trim().max(2000, "Notes must be under 2,000 characters").default(""),
 	/** Optional: also create a Quote Automation Tool login and send an invite (MD/GM only). */
 	inviteToApp: z.boolean().optional().default(false),
-	appRole: z.enum(APP_ROLES).optional(),
+	// What was picked: MD, GM (both superadmin) or another role
+	appRole: z.enum(TEAM_ROLES).optional(),
 });
 
 function allowedRolesFor(team: StaffTeam): readonly string[] {
@@ -85,7 +86,7 @@ function toStaffMember(
 		hours_per_month: number | string;
 		notes: string | null;
 	},
-	account?: { status: StaffAccountStatus | null; role: AppRole | null },
+	account?: { status: StaffAccountStatus | null; role: TeamRole | null },
 ): StaffMember {
 	return {
 		id: row.id,
@@ -209,7 +210,7 @@ export async function saveStaffMemberAction(
 
 	const wantsInvite = Boolean(input.inviteToApp);
 	if (wantsInvite) {
-		if (!isOwnerAppRole(actor.roleKey)) {
+		if (!isSuperadmin(actor.roleKey)) {
 			return {
 				ok: false,
 				message:
@@ -290,7 +291,7 @@ export async function saveStaffMemberAction(
 
 		let nextUserId = (before.user_id as string | null) ?? null;
 		let inviteWarning: string | undefined;
-		let provisionedAccount: { status: StaffAccountStatus; role: AppRole } | undefined;
+		let provisionedAccount: { status: StaffAccountStatus; role: TeamRole } | undefined;
 
 		if (!nextUserId && wantsInvite && input.appRole) {
 			// Check whether an account with this email already exists before updating staff
@@ -353,7 +354,7 @@ export async function saveStaffMemberAction(
 		}
 
 		// Keep linked profile name & phone aligned when an owner (or the person themselves) edits it
-		if (before.user_id && (isOwnerAppRole(actor.roleKey) || before.user_id === actor.id)) {
+		if (before.user_id && (isSuperadmin(actor.roleKey) || before.user_id === actor.id)) {
 			await syncLinkedProfileContact({
 				userId: before.user_id as string,
 				title: input.title,
@@ -457,7 +458,7 @@ export async function saveStaffMemberAction(
 
 	let finalRow = inserted;
 	let inviteWarning: string | undefined;
-	let linkedAccount: { status: StaffAccountStatus | null; role: AppRole | null } | undefined;
+	let linkedAccount: { status: StaffAccountStatus | null; role: TeamRole | null } | undefined;
 
 	if (wantsInvite && input.appRole) {
 		const provisioned = await provisionInvitedAccount({
@@ -536,7 +537,7 @@ export async function removeStaffMemberAction(
 
 	const shouldDeactivateApp = Boolean(options?.removeAppAccess && before.user_id);
 	if (shouldDeactivateApp) {
-		if (!isOwnerAppRole(actor.roleKey)) {
+		if (!isSuperadmin(actor.roleKey)) {
 			return {
 				ok: false,
 				message: "Only the Managing Director or General Manager can remove app access.",

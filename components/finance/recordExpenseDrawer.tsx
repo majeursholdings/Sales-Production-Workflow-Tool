@@ -26,7 +26,11 @@ export type ExpenseValues = {
 };
 
 export const parseExpenseAmount = (value: string) =>
-	Number(String(value ?? "").replace(/,/g, "").trim());
+	Number(
+		String(value ?? "")
+			.replace(/,/g, "")
+			.trim(),
+	);
 
 /** Right-hand drawer for recording or editing a running cost (wages, rent, power, delivery…). */
 export default function RecordExpenseDrawer({

@@ -14,10 +14,7 @@ import { DataTable, IconButton, TableState, type ColumnDef } from "@/components/
 import { cn } from "@/lib/cn";
 import type { CostItem } from "@/lib/costRates";
 import { wholeNaira } from "@/lib/quoteBuilder";
-import {
-	removeCostItemAction,
-	saveContingencyAction,
-} from "@/app/(dashboard)/cost-rates/actions";
+import { removeCostItemAction, saveContingencyAction } from "@/app/(dashboard)/cost-rates/actions";
 import { costRatesTitle } from "./costRatesTitle";
 import CostItemDrawer from "./costItemDrawer";
 import CostRatesTabs from "./costRatesTabs";

@@ -42,7 +42,9 @@ const qtyKey = (sku: string) => `qty:${sku}`;
 const costKey = (sku: string) => `cost:${sku}`;
 
 const parseQty = (v: unknown) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return 0;
 	const n = Number(cleaned);
 	return Number.isFinite(n) && n >= 0 ? n : NaN;

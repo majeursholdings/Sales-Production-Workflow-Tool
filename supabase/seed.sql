@@ -10,14 +10,14 @@ declare
 begin
 	for r in
 		select * from (values
-			('md@test.local', 'Test MD', 'md'),
-			('gm@test.local', 'Test GM', 'gm'),
-			('accounting@test.local', 'Test Accounting', 'accounting'),
-			('procurement@test.local', 'Test Procurement', 'procurement'),
-			('production@test.local', 'Test Production', 'production'),
-			('sales@test.local', 'Test Sales', 'sales'),
-			('customer_care@test.local', 'Test Customer Care', 'customer_care')
-		) as t(email, full_name, role)
+			('md@test.local', 'Test MD', 'superadmin', 'md'),
+			('gm@test.local', 'Test GM', 'superadmin', 'gm'),
+			('accounting@test.local', 'Test Accounting', 'accounting', null),
+			('procurement@test.local', 'Test Procurement', 'procurement', null),
+			('production@test.local', 'Test Production', 'production', null),
+			('sales@test.local', 'Test Sales', 'sales', null),
+			('customer_care@test.local', 'Test Customer Care', 'customer_care', null)
+		) as t(email, full_name, role, job_title)
 	loop
 		v_id := gen_random_uuid();
 
@@ -44,5 +44,8 @@ begin
 			jsonb_build_object('sub', v_id::text, 'email', r.email, 'email_verified', true),
 			now(), now(), now()
 		);
+
+		-- Superadmins are shown as MD or GM
+		update public.profiles set job_title = r.job_title where id = v_id;
 	end loop;
 end $$;

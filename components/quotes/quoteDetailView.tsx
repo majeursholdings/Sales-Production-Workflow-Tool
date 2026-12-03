@@ -3,16 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import dayjs from "dayjs";
-import {
-	Ban,
-	Check,
-	Clock,
-	FileText,
-	MoreHorizontal,
-	Printer,
-	Send,
-	Wrench,
-} from "lucide-react";
+import { Ban, Check, Clock, FileText, MoreHorizontal, Printer, Send, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import {
 	cancelQuoteAction,
@@ -38,7 +29,9 @@ import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "@/lib/invoices";
 import { QUOTE_STATUS, subtotal, type QuoteDetail } from "@/lib/quotes";
 
 const parseAmount = (value: string) => {
-	const cleaned = String(value ?? "").replace(/[₦,\s]/g, "").trim();
+	const cleaned = String(value ?? "")
+		.replace(/[₦,\s]/g, "")
+		.trim();
 	if (!cleaned) return NaN;
 	return Math.round(Number(cleaned) * 100) / 100;
 };
@@ -247,7 +240,10 @@ export default function QuoteDetailView({
 							</Button>
 							<Menu
 								label="More actions for this quote"
-								triggerClassName={buttonClasses({ variant: "secondary", icon: true })}
+								triggerClassName={buttonClasses({
+									variant: "secondary",
+									icon: true,
+								})}
 								trigger={<MoreHorizontal aria-hidden="true" />}
 							>
 								{canResend && (
@@ -256,9 +252,7 @@ export default function QuoteDetailView({
 										disabled={!contact.email || cancelled || resending}
 									>
 										<Send aria-hidden="true" />
-										{resending
-											? "Sending…"
-											: `Resend v${current.n} to client`}
+										{resending ? "Sending…" : `Resend v${current.n} to client`}
 									</MenuItem>
 								)}
 								<MenuItem onSelect={() => window.print()}>
@@ -482,9 +476,9 @@ export default function QuoteDetailView({
 										<span className="tabular">{formatNaira(deposit)}</span>
 									</div>
 									<span className="text-small text-fg-secondary">
-										Total {formatNaira(currentTotal)}. The deposit rate is set in{" "}
-										<Link href="/settings/tax">Settings</Link>; this quote keeps
-										the rate it was sent with.
+										Total {formatNaira(currentTotal)}. The deposit rate is set
+										in <Link href="/settings/tax">Settings</Link>; this quote
+										keeps the rate it was sent with.
 									</span>
 								</div>
 								<Input
@@ -617,7 +611,9 @@ export default function QuoteDetailView({
 											size="sm"
 										>
 											<FileText />
-											{invoiceNumber ? `Open ${invoiceNumber}` : "View invoices"}
+											{invoiceNumber
+												? `Open ${invoiceNumber}`
+												: "View invoices"}
 										</LinkButton>
 									)}
 									{canOpenWorkOrders && (

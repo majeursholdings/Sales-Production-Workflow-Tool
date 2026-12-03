@@ -14,11 +14,7 @@ import { Input, Select, Textarea } from "@/components/forms/input";
 import { IconButton, Table } from "@/components/tables";
 import { Menu, MenuItem } from "@/components/tables/menu";
 import { formatNaira } from "@/lib/currency";
-import {
-	MAX_PHOTOS_PER_UPLOAD,
-	MAX_PHOTO_BYTES,
-	resolvePhotoType,
-} from "@/lib/storage";
+import { MAX_PHOTOS_PER_UPLOAD, MAX_PHOTO_BYTES, resolvePhotoType } from "@/lib/storage";
 import { uploadStorageFiles } from "@/lib/storageClient";
 import {
 	deleteFurnitureTypeAction,
@@ -142,7 +138,9 @@ export default function TypeEditor({
 			nextPending.set(previewUrl, file);
 		}
 		if (files.length > remaining) {
-			toast.info(`Kept the first ${remaining} photo${remaining === 1 ? "" : "s"} (max ${MAX_PHOTOS_PER_UPLOAD}).`);
+			toast.info(
+				`Kept the first ${remaining} photo${remaining === 1 ? "" : "s"} (max ${MAX_PHOTOS_PER_UPLOAD}).`,
+			);
 		}
 		if (addedUrls.length > 0) {
 			pendingRef.current = nextPending;
@@ -206,7 +204,10 @@ export default function TypeEditor({
 				let finalPhotos = draft.photos;
 				const queuedEntries = draft.photos
 					.map((url, index) => ({ url, index, file: pendingFiles.get(url) }))
-					.filter((entry): entry is { url: string; index: number; file: File } => !!entry.file);
+					.filter(
+						(entry): entry is { url: string; index: number; file: File } =>
+							!!entry.file,
+					);
 
 				if (queuedEntries.length > 0) {
 					const uploaded = await uploadStorageFiles(
@@ -325,7 +326,9 @@ export default function TypeEditor({
 								/>
 								<Button
 									size="sm"
-									disabled={saving || draft.photos.length >= MAX_PHOTOS_PER_UPLOAD}
+									disabled={
+										saving || draft.photos.length >= MAX_PHOTOS_PER_UPLOAD
+									}
 									title={
 										draft.photos.length >= MAX_PHOTOS_PER_UPLOAD
 											? `Maximum ${MAX_PHOTOS_PER_UPLOAD} photos`
@@ -430,8 +433,12 @@ export default function TypeEditor({
 							{categoryName}
 						</span>
 						<h2 className="text-h2">{type.name}</h2>
-						{description && <p className="text-body text-fg-secondary">{description}</p>}
-						{(template.leadTime || template.standardSize || template.cratePieces > 1) && (
+						{description && (
+							<p className="text-body text-fg-secondary">{description}</p>
+						)}
+						{(template.leadTime ||
+							template.standardSize ||
+							template.cratePieces > 1) && (
 							<p className="text-small text-fg-tertiary">
 								{[
 									template.leadTime && `Lead time: ${template.leadTime}`,
@@ -504,8 +511,12 @@ export default function TypeEditor({
 										</td>
 										{showCost && (
 											<>
-												<td className="text-end text-fg-tertiary tabular">—</td>
-												<td className="text-end text-fg-tertiary tabular">—</td>
+												<td className="text-end text-fg-tertiary tabular">
+													—
+												</td>
+												<td className="text-end text-fg-tertiary tabular">
+													—
+												</td>
 											</>
 										)}
 										{canEditParts && (

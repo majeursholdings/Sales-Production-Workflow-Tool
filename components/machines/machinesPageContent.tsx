@@ -125,7 +125,9 @@ export default function MachinesPageContent({
 									<span className="flex flex-col">
 										<strong className="text-fg">{m.name}</strong>
 										<span className="text-small text-fg-tertiary">
-											{[m.serialNumber, m.location].filter(Boolean).join(" · ")}
+											{[m.serialNumber, m.location]
+												.filter(Boolean)
+												.join(" · ")}
 										</span>
 									</span>
 									<Button

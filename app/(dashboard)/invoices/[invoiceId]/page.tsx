@@ -14,7 +14,9 @@ export async function generateMetadata({
 	const { invoiceId } = await params;
 	const number = decodeURIComponent(invoiceId);
 	const detail = await getInvoiceDetail(number).catch(() => null);
-	return { title: detail ? `${detail.invoice.id} · ${detail.invoice.client}` : `Invoice ${number}` };
+	return {
+		title: detail ? `${detail.invoice.id} · ${detail.invoice.client}` : `Invoice ${number}`,
+	};
 }
 
 export default async function InvoicePage({ params }: PageProps<"/invoices/[invoiceId]">) {

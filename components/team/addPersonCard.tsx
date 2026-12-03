@@ -8,13 +8,8 @@ import MainForm from "@/components/forms";
 import { validators } from "@/components/forms/form.validators";
 import { nameFieldConfigs, nameRow } from "@/components/forms/nameFields";
 import type { FormFieldConfig } from "@/components/forms/types";
-import { APP_ROLES, ROLE_DESCRIPTIONS, ROLE_LABELS, type AppRole } from "@/lib/roles";
-import {
-	DEFAULT_HOURS,
-	NON_PRODUCTION_ROLES,
-	PRODUCTION_ROLES,
-	type StaffTeam,
-} from "@/lib/staff";
+import { TEAM_ROLES, TEAM_ROLE_DESCRIPTIONS, TEAM_ROLE_LABELS, type TeamRole } from "@/lib/roles";
+import { DEFAULT_HOURS, NON_PRODUCTION_ROLES, PRODUCTION_ROLES, type StaffTeam } from "@/lib/staff";
 import { suggestStaffForAppRole } from "@/lib/staffTeamLink";
 import type { TeamMember } from "@/lib/team";
 import { createTeamMemberAction } from "@/app/(dashboard)/team/actions";
@@ -24,7 +19,7 @@ type Values = {
 	firstName: string;
 	surname: string;
 	email: string;
-	role: AppRole;
+	role: TeamRole;
 	addToStaff: boolean;
 	staffPhone: string;
 	staffTeam: StaffTeam;
@@ -53,7 +48,7 @@ export default function AddPersonCard({
 	const [serverError, setServerError] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
 
-	const initialAppRole: AppRole = "customer_care";
+	const initialAppRole: TeamRole = "customer_care";
 	const initialStaffSuggestion = suggestStaffForAppRole(initialAppRole);
 
 	const methods = useForm<Values>({
@@ -98,13 +93,13 @@ export default function AddPersonCard({
 				type: "select",
 				label: "App role",
 				defaultValue: initialAppRole,
-				description: ROLE_DESCRIPTIONS[role] ?? undefined,
+				description: TEAM_ROLE_DESCRIPTIONS[role] ?? undefined,
 				onValueChange: (next) => {
-					const suggestion = suggestStaffForAppRole(next as AppRole);
+					const suggestion = suggestStaffForAppRole(next as TeamRole);
 					methods.setValue("staffTeam", suggestion.team);
 					methods.setValue("staffRole", suggestion.role);
 				},
-				options: APP_ROLES.map((value) => ({ label: ROLE_LABELS[value], value })),
+				options: TEAM_ROLES.map((value) => ({ label: TEAM_ROLE_LABELS[value], value })),
 			},
 			{
 				name: "addToStaff",

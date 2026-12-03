@@ -13,7 +13,9 @@ import { saveCostItemAction } from "@/app/(dashboard)/cost-rates/actions";
 type Values = { name: string; type: CostItem["type"]; per: string; amount: string; note: string };
 
 const parseAmount = (v: string) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return 0;
 	const n = Number(cleaned);
 	return Number.isFinite(n) ? n : NaN;

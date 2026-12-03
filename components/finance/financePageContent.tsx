@@ -33,10 +33,7 @@ import EntriesTableSkeleton from "./entriesTableSkeleton";
 import { financeTitle } from "./financeTitle";
 import MoneyChart from "./moneyChart";
 import PeriodBar from "./periodBar";
-import RecordExpenseDrawer, {
-	parseExpenseAmount,
-	type ExpenseValues,
-} from "./recordExpenseDrawer";
+import RecordExpenseDrawer, { parseExpenseAmount, type ExpenseValues } from "./recordExpenseDrawer";
 import { BreakdownCard, OwedCard, VatCard } from "./sideCards";
 
 /**
@@ -50,13 +47,14 @@ export default function FinancePageContent({ data }: { data: FinanceData }) {
 		start: dayjs(today).subtract(29, "day").format("YYYY-MM-DD"),
 		end: today,
 	}));
-	const [drawer, setDrawer] = useState<{ kind: "new" } | { kind: "edit"; entry: EntryRow } | null>(
-		null,
-	);
+	const [drawer, setDrawer] = useState<
+		{ kind: "new" } | { kind: "edit"; entry: EntryRow } | null
+	>(null);
 	const [deleting, setDeleting] = useState<EntryRow | null>(null);
 	const [deleteBusy, setDeleteBusy] = useState(false);
 
-	const earliest = all.length > 0 ? all.reduce((min, e) => (e.date < min ? e.date : min), today) : undefined;
+	const earliest =
+		all.length > 0 ? all.reduce((min, e) => (e.date < min ? e.date : min), today) : undefined;
 
 	const range = resolveRange(period, custom, today);
 	const previous = previousRange(range);

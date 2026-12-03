@@ -9,7 +9,7 @@ import MainForm from "@/components/forms";
 import { validators } from "@/components/forms/form.validators";
 import { nameFieldConfigs, nameRow } from "@/components/forms/nameFields";
 import type { FormFieldConfig } from "@/components/forms/types";
-import { APP_ROLES, ROLE_DESCRIPTIONS, ROLE_LABELS, type AppRole } from "@/lib/roles";
+import { TEAM_ROLES, TEAM_ROLE_DESCRIPTIONS, TEAM_ROLE_LABELS, type TeamRole } from "@/lib/roles";
 import type { TeamMember } from "@/lib/team";
 import { updateTeamMemberAction } from "@/app/(dashboard)/team/actions";
 
@@ -19,7 +19,7 @@ type Values = {
 	surname: string;
 	email: string;
 	phone: string;
-	role: AppRole;
+	role: TeamRole;
 };
 
 /** Edit a person's name, phone and role. (New people are added with an invite: addPersonCard.) */
@@ -81,9 +81,9 @@ export default function TeamDrawer({
 				type: "select",
 				label: "Role",
 				defaultValue: member.role ?? "sales",
-				description: ROLE_DESCRIPTIONS[selectedRole],
-				options: APP_ROLES.map((role) => ({
-					label: ROLE_LABELS[role],
+				description: TEAM_ROLE_DESCRIPTIONS[selectedRole],
+				options: TEAM_ROLES.map((role) => ({
+					label: TEAM_ROLE_LABELS[role],
 					value: role,
 				})),
 			},

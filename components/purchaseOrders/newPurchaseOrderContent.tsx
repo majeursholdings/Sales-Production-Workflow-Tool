@@ -53,14 +53,18 @@ const qtyKey = (supplierId: string, sku: string) => `qty:${supplierId}:${sku}`;
 const costKey = (supplierId: string, sku: string) => `cost:${supplierId}:${sku}`;
 
 const parsePositive = (v: unknown) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return 0;
 	const n = Number(cleaned);
 	return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
 const parseCost = (v: unknown) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return 0;
 	const n = Number(cleaned);
 	return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -174,10 +178,7 @@ export default function NewPurchaseOrderContent({
 				addWorkingDays(today, firstSupplier ? leadFor(firstSupplier, firstSkus) : 5),
 			).toISOString(),
 			deliverTo: deliverTo[0],
-			job:
-				initialJobCard && jobMap.has(initialJobCard)
-					? initialJobCard
-					: jobFor(firstSkus),
+			job: initialJobCard && jobMap.has(initialJobCard) ? initialJobCard : jobFor(firstSkus),
 			terms: PAYMENT_TERMS[0],
 			note: "",
 			viaWhatsapp: Boolean(supplierOf(firstSupplier)?.phone),
@@ -393,9 +394,13 @@ export default function NewPurchaseOrderContent({
 					className: "[&_input]:text-end",
 					validation: {
 						validate: (v: string) => {
-							const cleaned = String(v ?? "").replace(/,/g, "").trim();
+							const cleaned = String(v ?? "")
+								.replace(/,/g, "")
+								.trim();
 							const n = Number(cleaned);
-							return (cleaned !== "" && Number.isFinite(n) && n >= 0) || "Enter a cost";
+							return (
+								(cleaned !== "" && Number.isFinite(n) && n >= 0) || "Enter a cost"
+							);
 						},
 					},
 				}),
@@ -472,7 +477,10 @@ export default function NewPurchaseOrderContent({
 			const digits = supplier.phone.replace(/\D/g, "");
 			if (digits) {
 				const summary = lineItems
-					.map((l) => `- ${l.name} × ${unitQty(l.ordered, l.unit)} (${money(l.ordered * l.unitCost)})`)
+					.map(
+						(l) =>
+							`- ${l.name} × ${unitQty(l.ordered, l.unit)} (${money(l.ordered * l.unitCost)})`,
+					)
 					.join("\n");
 				const text = [
 					`Hello ${supplier.contact || supplier.business},`,
@@ -573,7 +581,8 @@ export default function NewPurchaseOrderContent({
 								Supplies{" "}
 								{supplier.materials
 									.map((m) => materialOf(catalog, m.sku).name)
-									.join(", ") || "no linked parts yet — pick any inventory part below"}
+									.join(", ") ||
+									"no linked parts yet — pick any inventory part below"}
 								.
 							</p>
 						)}

@@ -142,7 +142,7 @@ export async function requestMoreAgentRunsAction(rawNote: string): Promise<Actio
 	const { data: approvers } = await admin
 		.from("user_roles")
 		.select("user_id")
-		.in("role", ["md", "gm"]);
+		.in("role", ["superadmin"]);
 	await Promise.all(
 		(approvers ?? []).map((row) =>
 			notifyUser({

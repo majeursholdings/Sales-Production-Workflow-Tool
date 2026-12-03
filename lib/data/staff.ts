@@ -1,4 +1,4 @@
-import { isAppRole, type AppRole } from "@/lib/roles";
+import { isAppRole, teamRoleOf, type AppRole, type TeamRole } from "@/lib/roles";
 import type { StaffMember, StaffTeam } from "@/lib/staff";
 import type { StaffAccountStatus } from "@/lib/staffTeamLink";
 import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
@@ -6,7 +6,8 @@ import { createClient } from "@/utils/supabase/server";
 
 type LinkedAccountInfo = {
 	status: StaffAccountStatus;
-	role: AppRole | null;
+	/** As shown: MD, GM or another role. */
+	role: TeamRole | null;
 };
 
 async function loadLinkedAccounts(userIds: string[]): Promise<Map<string, LinkedAccountInfo>> {
@@ -16,7 +17,7 @@ async function loadLinkedAccounts(userIds: string[]): Promise<Map<string, Linked
 	const admin = createAdminClient();
 	const [{ data: profiles }, { data: roles }, { data: invites }, { data: locks }] =
 		await Promise.all([
-			admin.from("profiles").select("id, email, is_active").in("id", userIds),
+			admin.from("profiles").select("id, email, is_active, job_title").in("id", userIds),
 			admin.from("user_roles").select("user_id, role").in("user_id", userIds),
 			admin.from("pending_invites").select("user_id").in("user_id", userIds),
 			admin.from("login_attempts").select("email").not("account_locked_at", "is", null),
@@ -41,7 +42,9 @@ async function loadLinkedAccounts(userIds: string[]): Promise<Map<string, Linked
 					: "active";
 		result.set(id, {
 			status,
-			role: roleByUser.get(id) ?? null,
+			role: roleByUser.has(id)
+				? teamRoleOf(roleByUser.get(id)!, p.job_title as string | null)
+				: null,
 		});
 	}
 

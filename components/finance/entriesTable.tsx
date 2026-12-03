@@ -55,11 +55,7 @@ export function entryColumns(handlers?: {
 			key: "entry",
 			header: "Entry",
 			cell: (e) => {
-				const meta = [
-					e.reference,
-					e.method ? METHOD_LABEL[e.method] : null,
-					e.recordedBy,
-				]
+				const meta = [e.reference, e.method ? METHOD_LABEL[e.method] : null, e.recordedBy]
 					.filter(Boolean)
 					.join(" · ");
 				return (

@@ -1,4 +1,4 @@
-import type { AppRole } from "@/lib/roles";
+import type { TeamRole } from "@/lib/roles";
 import type { StaffAccountStatus } from "@/lib/staffTeamLink";
 
 export type StaffTeam = "Production" | "Non-production";
@@ -24,7 +24,8 @@ export type StaffMember = {
 	/** Live status of the linked app account, or null when payroll-only. */
 	accountStatus: StaffAccountStatus | null;
 	/** App role assigned in Team & access, or null when payroll-only. */
-	accountRole: AppRole | null;
+	/** The linked account's role as shown: MD, GM or another role. */
+	accountRole: TeamRole | null;
 };
 
 export const PRODUCTION_ROLES = [

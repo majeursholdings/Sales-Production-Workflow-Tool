@@ -18,14 +18,18 @@ type Values = {
 };
 
 const parseDecimal = (v: string) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return NaN;
 	const n = Number(cleaned);
 	return Number.isFinite(n) ? n : NaN;
 };
 
 const parseOptionalMoney = (v: string) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return 0;
 	const n = Number(cleaned);
 	return Number.isFinite(n) ? n : NaN;

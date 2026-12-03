@@ -36,7 +36,9 @@ type Values = {
 };
 
 const parseNonNeg = (v: unknown) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return NaN;
 	const n = Number(cleaned);
 	return Number.isFinite(n) && n >= 0 ? n : NaN;
@@ -198,7 +200,12 @@ export default function PartDrawer({
 			footer={
 				<>
 					{onArchive && (
-						<Button variant="danger" size="sm" disabled={submitting} onClick={onArchive}>
+						<Button
+							variant="danger"
+							size="sm"
+							disabled={submitting}
+							onClick={onArchive}
+						>
 							Archive part
 						</Button>
 					)}

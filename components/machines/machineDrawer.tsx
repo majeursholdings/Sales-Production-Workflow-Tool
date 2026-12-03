@@ -43,7 +43,9 @@ const EVERY_OPTIONS = [1, 2, 3, 6, 12].map((m) => ({
 }));
 
 const parseMoney = (v: unknown) => {
-	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	const cleaned = String(v ?? "")
+		.replace(/,/g, "")
+		.trim();
 	if (!cleaned) return NaN;
 	const n = Number(cleaned);
 	return Number.isFinite(n) ? n : NaN;

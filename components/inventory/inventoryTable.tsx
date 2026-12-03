@@ -207,7 +207,14 @@ export default function InventoryTable({
 		sortOptions: [
 			{ value: "available", field: "available", type: "number", direction: "asc" },
 			...(canViewPrices
-				? [{ value: "cost", field: "unitCost" as const, type: "number" as const, direction: "desc" as const }]
+				? [
+						{
+							value: "cost",
+							field: "unitCost" as const,
+							type: "number" as const,
+							direction: "desc" as const,
+						},
+					]
 				: []),
 		],
 		rowsPerPage: 10,
@@ -220,7 +227,13 @@ export default function InventoryTable({
 		{ header: "Spec", value: (p) => p.spec, skipInPdf: true },
 		{ header: "Unit", value: (p) => p.unit },
 		...(canViewPrices
-			? [{ header: "Unit cost (₦)", value: (p: PartRow) => p.unitCost, kind: "number" as const }]
+			? [
+					{
+						header: "Unit cost (₦)",
+						value: (p: PartRow) => p.unitCost,
+						kind: "number" as const,
+					},
+				]
 			: []),
 		{ header: "In stock", value: (p) => p.inStock, kind: "number" },
 		{ header: "Reserved", value: (p) => p.reserved, kind: "number" },

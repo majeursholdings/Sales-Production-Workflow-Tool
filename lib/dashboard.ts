@@ -71,11 +71,10 @@ export type DashboardData = {
 	feed: FeedItem[];
 };
 
-type View = "md" | "care" | "sales" | "acct" | "proc" | "prod";
+type View = "all" | "care" | "sales" | "acct" | "proc" | "prod";
 
 const VIEW_OF: Record<AppRole, View> = {
-	md: "md",
-	gm: "md",
+	superadmin: "all",
 	accounting: "acct",
 	procurement: "proc",
 	production: "prod",
@@ -84,7 +83,7 @@ const VIEW_OF: Record<AppRole, View> = {
 };
 
 const SCOPE: Record<View, string> = {
-	md: "All teams",
+	all: "All teams",
 	care: "Your quotes and clients",
 	proc: "Stock, costs and purchase orders",
 	sales: "Your quotes and clients",
@@ -243,8 +242,7 @@ async function getDashOpenCostRequests(requestedBy?: string): Promise<DashOpenCo
 			requested_by_name: string | null;
 			requested_at: string;
 			cost_request_messages:
-				| { author_id: string | null; author_name: string; created_at: string }[]
-				| null;
+				{ author_id: string | null; author_name: string; created_at: string }[] | null;
 		}[]
 	).map((row) => {
 		const msgs = [...(row.cost_request_messages ?? [])].sort((a, b) =>
@@ -357,18 +355,20 @@ async function getFeed(user: { id: string; roleKey: AppRole }, view: View): Prom
 	const canPOs = canAccessRoute(user.roleKey, "/purchase-orders");
 	const canCostRequests = canAccessRoute(user.roleKey, "/cost-requests");
 
-	const includeQuotes = view === "md" || view === "acct" || view === "sales" || view === "care";
-	const includePayments = view === "md" || view === "acct";
-	const includeJobCards = view === "md" || view === "proc" || view === "prod";
-	const includeOrders = view === "md" || view === "acct" || view === "proc" || view === "prod";
+	const includeQuotes = view === "all" || view === "acct" || view === "sales" || view === "care";
+	const includePayments = view === "all" || view === "acct";
+	const includeJobCards = view === "all" || view === "proc" || view === "prod";
+	const includeOrders = view === "all" || view === "acct" || view === "proc" || view === "prod";
 	const includeRequests =
-		view === "md" || view === "proc" || view === "sales" || view === "care";
+		view === "all" || view === "proc" || view === "sales" || view === "care";
 
 	const quoteQuery = includeQuotes
 		? (() => {
 				let q = supabase
 					.from("quote_activity")
-					.select("id, actor_id, what, created_at, quotes!inner(quote_number, client_name, created_by)")
+					.select(
+						"id, actor_id, what, created_at, quotes!inner(quote_number, client_name, created_by)",
+					)
 					.order("created_at", { ascending: false })
 					.limit(8);
 				if (mine) q = q.eq("quotes.created_by", user.id);
@@ -379,7 +379,9 @@ async function getFeed(user: { id: string; roleKey: AppRole }, view: View): Prom
 	const paymentQuery = includePayments
 		? supabase
 				.from("invoice_payments")
-				.select("id, invoice_number, kind, amount, recorded_by_name, created_at, invoices(bill_to_name)")
+				.select(
+					"id, invoice_number, kind, amount, recorded_by_name, created_at, invoices(bill_to_name)",
+				)
 				.order("created_at", { ascending: false })
 				.limit(6)
 		: Promise.resolve({ data: null, error: null });
@@ -532,13 +534,13 @@ async function getFeed(user: { id: string; roleKey: AppRole }, view: View): Prom
 			at,
 			actorName,
 			buildText: (name) => `${name}: ${actionText}`,
-			href: canCostRequests ? `/cost-requests?request=${encodeURIComponent(cr.id)}` : undefined,
+			href: canCostRequests
+				? `/cost-requests?request=${encodeURIComponent(cr.id)}`
+				: undefined,
 		});
 	}
 
-	const topEvents = events
-		.sort((a, b) => b.at.localeCompare(a.at))
-		.slice(0, 8);
+	const topEvents = events.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
 
 	const actorIds = [
 		...new Set(topEvents.map((e) => e.actorId).filter((id): id is string => Boolean(id))),
@@ -572,8 +574,7 @@ const initialsOf = (name: string) =>
 		.join("") || "?";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const isOpen = (q: DashQuote) =>
-	q.effectiveStatus === "sent" || q.effectiveStatus === "expiring";
+const isOpen = (q: DashQuote) => q.effectiveStatus === "sent" || q.effectiveStatus === "expiring";
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const listNames = (qs: DashQuote[]) =>
 	qs
@@ -623,14 +624,13 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 	const canOpenPOs = canAccessRoute(user.roleKey, "/purchase-orders");
 
 	// Fetch only the domains this role's dashboard actually renders.
-	const needsQuotes = view === "md" || view === "care" || view === "sales" || view === "acct";
-	const needsInventory = view === "md" || view === "proc" || view === "prod";
-	const needsOrders = view === "md" || view === "acct" || view === "proc" || view === "prod";
-	const needsJobCards = view === "md" || view === "acct" || view === "proc" || view === "prod";
-	const needsInvoices = view === "md" || view === "acct";
-	const needsRequests =
-		view === "md" || view === "proc" || view === "sales" || view === "care";
-	const needsMachines = view === "md" || view === "prod";
+	const needsQuotes = view === "all" || view === "care" || view === "sales" || view === "acct";
+	const needsInventory = view === "all" || view === "proc" || view === "prod";
+	const needsOrders = view === "all" || view === "acct" || view === "proc" || view === "prod";
+	const needsJobCards = view === "all" || view === "acct" || view === "proc" || view === "prod";
+	const needsInvoices = view === "all" || view === "acct";
+	const needsRequests = view === "all" || view === "proc" || view === "sales" || view === "care";
+	const needsMachines = view === "all" || view === "prod";
 
 	const emptyInventory: Inventory = { parts: [], demand: [] };
 	const [quotes, inventory, orders, feed, activeCards, invoices, openRequests, alertMachines] =
@@ -653,7 +653,9 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 
 	// Workshop (already filtered to open cards and ordered by due date in SQL)
 	const waitingOnParts = activeCards.filter((c) => c.steps.some((st) => st.status === "blocked"));
-	const dueThisWeek = activeCards.filter((c) => dayjs(c.due).startOf("day").diff(today, "day") <= 7);
+	const dueThisWeek = activeCards.filter(
+		(c) => dayjs(c.due).startOf("day").diff(today, "day") <= 7,
+	);
 	const readyCards = activeCards.filter(
 		(c) => c.deliveryState !== "rejected" && dashCurrentStep(c) === null,
 	);
@@ -722,7 +724,7 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 	};
 
 	const overview: Record<View, () => OverviewItem[]> = {
-		md: () => [
+		all: () => [
 			{
 				label: "Quoted, last 30 days",
 				value: formatNaira(sum(last30.map((q) => q.total))),
@@ -839,7 +841,7 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 
 	// Things to act on, most urgent first
 	const attention: AttentionItem[] = [];
-	if (view === "md") {
+	if (view === "all") {
 		for (const po of awaitingApproval) {
 			attention.push({
 				id: `approve-${po.number}`,
@@ -879,7 +881,7 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 			});
 		}
 	}
-	if (view === "md" || view === "proc" || view === "prod") {
+	if (view === "all" || view === "proc" || view === "prod") {
 		if (shortfalls.length) {
 			attention.push({
 				id: "short",
@@ -907,7 +909,7 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 		}
 	}
 
-	if (view === "md" || view === "proc") {
+	if (view === "all" || view === "proc") {
 		for (const r of openRequests.slice(0, 3)) {
 			attention.push({
 				id: `request-${r.id}`,
@@ -920,7 +922,7 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 			});
 		}
 	}
-	if (view === "md" || view === "prod") {
+	if (view === "all" || view === "prod") {
 		const urgentCards = activeCards.filter((c) => {
 			if (c.deliveryState === "rejected") return true;
 			if (c.steps.some((s) => s.status === "blocked" || s.status === "redo")) return true;
@@ -965,7 +967,7 @@ export async function getDashboard(user: { id: string; roleKey: AppRole }): Prom
 			});
 		}
 	}
-	if (view === "acct" || view === "md") {
+	if (view === "acct" || view === "all") {
 		for (const inv of partPaid.slice(0, 3)) {
 			attention.push({
 				id: `balance-${inv.id}`,

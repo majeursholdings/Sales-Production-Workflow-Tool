@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import dayjs from "dayjs";
 import MachinesPageView from "@/components/pages/machines";
 import { getArchivedMachines, getMachines } from "@/lib/data/machines";
-import { isOwnerAppRole } from "@/lib/roles";
+import { isSuperadmin } from "@/lib/roles";
 import { requireRouteAccess } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 export default async function MachinesPage() {
 	const user = await requireRouteAccess("/machines");
-	const canRestore = isOwnerAppRole(user.roleKey);
+	const canRestore = isSuperadmin(user.roleKey);
 	const [machines, archivedMachines] = await Promise.all([
 		getMachines(),
 		canRestore ? getArchivedMachines() : Promise.resolve([]),

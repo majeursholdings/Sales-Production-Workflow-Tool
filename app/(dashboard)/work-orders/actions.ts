@@ -197,7 +197,7 @@ export async function createJobCardAction(
 		),
 		short
 			? notifyRoles(
-					["procurement", "md", "gm"],
+					["procurement", "superadmin"],
 					{
 						eventId: "job_card_parts_short",
 						title: `${jobNumber} is waiting on short parts`,
@@ -483,7 +483,7 @@ export async function recordRedoAction(number: string, raw: RedoRecord): Promise
 	});
 
 	await notifyRoles(
-		["md", "gm", "production"],
+		["superadmin", "production"],
 		{
 			eventId: "job_card_redo",
 			title: `Redo recorded on ${number}`,
@@ -536,8 +536,7 @@ export async function recordDeliveryAction(
 	const parsed = deliverySchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid delivery.");
 	const d = parsed.data;
-	if (d.date > lagosToday())
-		return fail("Delivery date cannot be in the future.");
+	if (d.date > lagosToday()) return fail("Delivery date cannot be in the future.");
 
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
@@ -609,7 +608,7 @@ export async function recordDeliveryAction(
 
 	if (d.outcome === "accepted") {
 		await notifyRoles(
-			["accounting", "sales", "customer_care", "md", "gm"],
+			["accounting", "sales", "customer_care", "superadmin"],
 			{
 				eventId: "job_card_delivered",
 				title: `Job card ${number} delivered`,
@@ -621,7 +620,7 @@ export async function recordDeliveryAction(
 		);
 	} else {
 		await notifyRoles(
-			["md", "gm", "production", "sales", "customer_care"],
+			["superadmin", "production", "sales", "customer_care"],
 			{
 				eventId: "job_card_delivery_rejected",
 				title: `Delivery rejected on ${number}`,

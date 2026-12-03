@@ -239,7 +239,9 @@ export default function ReviewStep({
 												{l.description && (
 													<>
 														<br />
-														<span className={`text-small ${paperMuted}`}>
+														<span
+															className={`text-small ${paperMuted}`}
+														>
 															{l.description}
 														</span>
 													</>
@@ -276,7 +278,9 @@ export default function ReviewStep({
 									<dd className="tabular">{m(pricing.subtotal)}</dd>
 								</div>
 								<div className="flex justify-between gap-3">
-									<dt className={paperMuted}>VAT ({ratePercent(rates.vatRate)})</dt>
+									<dt className={paperMuted}>
+										VAT ({ratePercent(rates.vatRate)})
+									</dt>
 									<dd className="tabular">{m(pricing.vat)}</dd>
 								</div>
 								<div className="flex items-baseline justify-between gap-3 border-t border-[#e8e6e3] pt-2 font-bold">

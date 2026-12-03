@@ -55,9 +55,9 @@ export default function AddMaterialDrawer({
 
 	const mine = new Set(supplier.materials.map((m) => m.sku));
 	const q = query.trim().toLowerCase();
-	const options = catalog.materials.filter((m) => !mine.has(m.sku)).filter(
-		(m) => !q || m.name.toLowerCase().includes(q) || m.sku.toLowerCase().includes(q),
-	);
+	const options = catalog.materials
+		.filter((m) => !mine.has(m.sku))
+		.filter((m) => !q || m.name.toLowerCase().includes(q) || m.sku.toLowerCase().includes(q));
 
 	const unit = sku ? materialOf(catalog, sku).unit : "unit";
 	const others = sku ? offersFor(catalog, sku) : [];
@@ -78,7 +78,11 @@ export default function AddMaterialDrawer({
 			description: `Per ${unit}`,
 			validation: {
 				validate: (v: string) => {
-					const n = Number(String(v ?? "").replace(/,/g, "").trim());
+					const n = Number(
+						String(v ?? "")
+							.replace(/,/g, "")
+							.trim(),
+					);
 					return (Number.isFinite(n) && n > 0) || "Enter a price above ₦0";
 				},
 			},
@@ -128,7 +132,11 @@ export default function AddMaterialDrawer({
 				onSubmit={handleSubmit((v) =>
 					onSave({
 						sku: v.sku,
-						price: Number(String(v.price ?? "").replace(/,/g, "").trim()),
+						price: Number(
+							String(v.price ?? "")
+								.replace(/,/g, "")
+								.trim(),
+						),
 						leadDays: Number(v.leadDays),
 						minOrder: v.minOrder?.trim() || "—",
 					}),

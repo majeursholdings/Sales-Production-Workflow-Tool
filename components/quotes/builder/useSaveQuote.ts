@@ -2,10 +2,7 @@
 
 import { useTransition } from "react";
 import { toast } from "sonner";
-import {
-	saveBuilderQuoteAction,
-	type SavedBuilderQuote,
-} from "@/app/(dashboard)/quotes/actions";
+import { saveBuilderQuoteAction, type SavedBuilderQuote } from "@/app/(dashboard)/quotes/actions";
 import type { QuoteDraft } from "@/lib/quoteBuilder";
 import { updateDraft } from "@/lib/quoteDraft";
 
@@ -70,7 +67,9 @@ export function useSaveQuote() {
 				if (emailSent) {
 					toast.success(`Quote ${quoteNumber} sent and emailed to the client.`);
 				} else if (emailError) {
-					toast.warning(`Quote ${quoteNumber} saved as Sent, but email failed: ${emailError}`);
+					toast.warning(
+						`Quote ${quoteNumber} saved as Sent, but email failed: ${emailError}`,
+					);
 				} else {
 					toast.success(`Quote ${quoteNumber} marked as sent.`);
 				}

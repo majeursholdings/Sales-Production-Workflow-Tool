@@ -140,9 +140,7 @@ export default function JobCardDetailView({
 
 	const existingSkus = new Set(card.parts.map((p) => p.sku));
 	const addableParts = partOptions.filter((p) => !existingSkus.has(p.sku));
-	const hasShortParts = card.parts.some(
-		(p) => p.status === "Short" || p.status === "On order",
-	);
+	const hasShortParts = card.parts.some((p) => p.status === "Short" || p.status === "On order");
 
 	const alert = card.blockedNote
 		? { tone: "border-warning-line bg-warning-subtle", text: card.blockedNote }
@@ -346,7 +344,9 @@ export default function JobCardDetailView({
 										onSelect={reserve}
 									>
 										<PackageSearch aria-hidden="true" />
-										{reserving ? "Reserving parts…" : "Reserve parts from stock"}
+										{reserving
+											? "Reserving parts…"
+											: "Reserve parts from stock"}
 									</MenuItem>
 								</>
 							)}

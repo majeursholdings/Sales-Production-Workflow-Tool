@@ -246,7 +246,10 @@ function FixRow({
 										type: "select",
 										label: "Inventory category",
 										placeholder: "Pick a category",
-										options: PART_CATEGORIES.map((c) => ({ label: c, value: c })),
+										options: PART_CATEGORIES.map((c) => ({
+											label: c,
+											value: c,
+										})),
 										validation: {
 											validate: (v: string) =>
 												!!v || "Pick a category for inventory",

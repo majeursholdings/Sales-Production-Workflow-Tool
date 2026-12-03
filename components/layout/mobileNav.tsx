@@ -19,6 +19,7 @@ const tabBase =
 export default function MobileNav({
 	userName,
 	userRole,
+	userRoleKey,
 	userAvatarUrl,
 	unreadNotificationsCount = 0,
 	counts = {},
@@ -26,7 +27,7 @@ export default function MobileNav({
 	const pathname = usePathname();
 	const { resolvedTheme } = useTheme();
 	const [moreOpen, setMoreOpen] = useState(false);
-	const { groups, tabs } = getNavForRole(userRole);
+	const { groups, tabs } = getNavForRole(userRoleKey);
 
 	const sheetGroups = groups
 		.map((g) => ({ ...g, keys: g.keys.filter((k) => !tabs.includes(k)) }))
