@@ -166,10 +166,13 @@ const lineTotal = (po: PurchaseOrder) =>
 /** What a supplier's page shows of an order: delivered ones with how late, open ones with when. */
 function toSupplierOrder(po: PurchaseOrder): SupplierPurchaseOrder {
 	const delivered = po.status === "received";
+	const part = po.status === "part";
 	let note = "";
 	if (delivered && po.deliveredOn) {
 		const late = po.expected ? dayjs(po.deliveredOn).diff(po.expected, "day") : 0;
 		note = late > 0 ? `${late} ${late === 1 ? "day" : "days"} late` : "On time";
+	} else if (part && po.deliveredOn) {
+		note = `Part delivered ${dayjs(po.deliveredOn).format("D MMM")}`;
 	} else if (po.expected) {
 		note = `Expected ${dayjs(po.expected).format("D MMM")}`;
 	}
@@ -178,7 +181,7 @@ function toSupplierOrder(po: PurchaseOrder): SupplierPurchaseOrder {
 		date: po.date,
 		items: po.lines.map((l) => l.name).join(", "),
 		total: lineTotal(po),
-		status: delivered ? "delivered" : "sent",
+		status: delivered ? "delivered" : part ? "part" : "sent",
 		note,
 	};
 }
@@ -210,6 +213,7 @@ export async function getSupplierCatalog(): Promise<SupplierCatalog> {
 		sku: p.sku,
 		name: p.name,
 		unit: p.unit,
+		photoUrl: p.photoUrl,
 	}));
 
 	const preferred: Record<string, string> = {};
@@ -237,10 +241,13 @@ export async function getSupplierCatalog(): Promise<SupplierCatalog> {
 		bySupplier.set(m.supplier_id, list);
 	}
 
+	const activeSupplierIds = new Set((suppliersRes.data ?? []).map((s) => s.id as string));
+
 	// Parts whose preferred supplier (set on the Inventory page) has no catalogue
 	// row yet still show as theirs, at the part's unit cost.
 	for (const part of parts) {
-		if (!part.supplierId) continue;
+		if (!part.supplierId || !activeSupplierIds.has(part.supplierId)) continue;
+		if (!preferred[part.sku]) preferred[part.sku] = part.supplierId;
 		const list = bySupplier.get(part.supplierId) ?? [];
 		if (list.some((m) => m.sku === part.sku)) continue;
 		list.push({
@@ -300,4 +307,24 @@ export async function getSupplierCatalog(): Promise<SupplierCatalog> {
 	});
 
 	return { suppliers, preferred, materials };
+}
+
+/** Deactivated suppliers so procurement can view and restore them without losing PO history. */
+export async function getInactiveSuppliers(): Promise<
+	{ id: string; business: string; contact: string; area: string; since: string }[]
+> {
+	const supabase = await createClient();
+	const { data, error } = await supabase
+		.from("suppliers")
+		.select("id, business, contact, area, since")
+		.eq("is_active", false)
+		.order("business", { ascending: true });
+	if (error) throw new Error(`Failed to load inactive suppliers: ${error.message}`);
+	return (data ?? []).map((s) => ({
+		id: s.id as string,
+		business: s.business as string,
+		contact: (s.contact as string) ?? "",
+		area: (s.area as string) ?? "",
+		since: dayjs(s.since as string).format("MMM YYYY"),
+	}));
 }

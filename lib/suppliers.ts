@@ -12,6 +12,7 @@ export type Material = {
 	name: string;
 	/** Singular unit it's priced per, e.g. "piece", "yard". */
 	unit: string;
+	photoUrl?: string;
 };
 
 /** Procurement's three ratings, each 1 (poor) to 5 (excellent). */
@@ -36,7 +37,7 @@ export type SupplierMaterial = {
 	ratingNote: string;
 };
 
-export type PurchaseOrderStatus = "sent" | "delivered";
+export type PurchaseOrderStatus = "sent" | "part" | "delivered";
 
 export type SupplierPurchaseOrder = {
 	number: string;
@@ -204,7 +205,9 @@ export function buildSupplierOverview(
 	const preferredFor = supplier.materials.filter(
 		(m) => preferredSupplierId(catalog, m.sku) === supplier.id,
 	).length;
-	const open = supplier.purchaseOrders.filter((po) => po.status === "sent");
+	const open = supplier.purchaseOrders.filter(
+		(po) => po.status === "sent" || po.status === "part",
+	);
 	const openTotal = open.reduce((sum, po) => sum + po.total, 0);
 
 	return [
@@ -220,8 +223,11 @@ export function buildSupplierOverview(
 		},
 		{
 			label: "Deliveries",
-			value: `${supplier.onTimePercent}% on time`,
-			note: `${plural(supplier.deliveries, "delivery", "deliveries")} since ${supplier.since}`,
+			value: supplier.deliveries > 0 ? `${supplier.onTimePercent}% on time` : "—",
+			note:
+				supplier.deliveries > 0
+					? `${plural(supplier.deliveries, "delivery", "deliveries")} since ${supplier.since}`
+					: `No deliveries yet · since ${supplier.since}`,
 		},
 		{
 			label: "Paid this year",
@@ -235,6 +241,7 @@ export function buildSupplierOverview(
 
 export const PO_STATUS: Record<PurchaseOrderStatus, { label: string; tone: BadgeVariant }> = {
 	sent: { label: "Sent", tone: "info" },
+	part: { label: "Part received", tone: "warning" },
 	delivered: { label: "Delivered", tone: "success" },
 };
 

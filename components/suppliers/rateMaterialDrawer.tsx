@@ -45,13 +45,15 @@ export default function RateMaterialDrawer({
 	catalog,
 	supplier,
 	link,
+	busy = false,
 	onSave,
 	onClose,
 }: {
 	catalog: SupplierCatalog;
 	supplier: Supplier;
 	link: SupplierMaterial;
-	onSave: (draft: RatingDraft) => void;
+	busy?: boolean;
+	onSave: (draft: RatingDraft) => void | Promise<unknown>;
 	onClose: () => void;
 }) {
 	const formId = useId();
@@ -100,7 +102,12 @@ export default function RateMaterialDrawer({
 			label: "Their price",
 			description: `Per ${material.unit}`,
 			defaultValue: String(link.price),
-			validation: { validate: (v: string) => Number(v) > 0 || "Enter a price above ₦0" },
+			validation: {
+				validate: (v: string) => {
+					const n = Number(String(v ?? "").replace(/,/g, "").trim());
+					return (Number.isFinite(n) && n > 0) || "Enter a price above ₦0";
+				},
+			},
 		},
 		{
 			name: "leadDays",
@@ -153,13 +160,17 @@ export default function RateMaterialDrawer({
 		<Drawer
 			title={`Rate ${name} from ${supplier.business}`}
 			description={lastRatedNote(link)}
-			onClose={onClose}
+			onClose={() => {
+				if (!busy) onClose();
+			}}
 			footer={
 				<>
 					<span className="flex-1" />
-					<Button onClick={onClose}>Cancel</Button>
-					<Button type="submit" form={formId} variant="primary">
-						Save rating
+					<Button onClick={onClose} disabled={busy}>
+						Cancel
+					</Button>
+					<Button type="submit" form={formId} variant="primary" disabled={busy}>
+						{busy ? "Saving…" : "Save rating"}
 					</Button>
 				</>
 			}
@@ -170,7 +181,7 @@ export default function RateMaterialDrawer({
 				className="flex flex-col gap-5"
 				onSubmit={handleSubmit((v) =>
 					onSave({
-						price: Number(v.price),
+						price: Number(String(v.price ?? "").replace(/,/g, "").trim()),
 						leadDays: Number(v.leadDays),
 						minOrder: v.minOrder.trim() || "—",
 						ratingNote: v.note?.trim() ?? "",
@@ -184,7 +195,7 @@ export default function RateMaterialDrawer({
 				)}
 			>
 				<div className="flex items-center gap-3 rounded-md border border-line p-3">
-					<MaterialThumb sku={link.sku} />
+					<MaterialThumb sku={link.sku} photoUrl={material.photoUrl} />
 					<span className="flex min-w-0 flex-col">
 						<strong className="text-fg">{material.name}</strong>
 						<span className="text-small text-fg-secondary">

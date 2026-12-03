@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { Eye, MapPin, Phone } from "lucide-react";
+import { Eye, MapPin, Phone, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Chip } from "@/components/common/badge";
+import { Button } from "@/components/common/buttons";
 import {
 	DataTable,
 	ExportMenu,
 	IconLink,
+	TableState,
 	TableToolbar,
 	exportRows,
 	useTableRows,
@@ -55,8 +57,14 @@ export const supplierColumns: ColumnDef<SupplierRow>[] = [
 					{s.business}
 				</Link>
 				<span className="text-small text-fg-tertiary">
-					{s.contact} · {s.onTimePercent}% on time ·{" "}
-					{plural(s.deliveries, "delivery", "deliveries")}
+					{[
+						s.contact,
+						s.deliveries > 0
+							? `${s.onTimePercent}% on time · ${plural(s.deliveries, "delivery", "deliveries")}`
+							: "No deliveries yet",
+					]
+						.filter(Boolean)
+						.join(" · ")}
 				</span>
 			</span>
 		),
@@ -66,32 +74,44 @@ export const supplierColumns: ColumnDef<SupplierRow>[] = [
 		header: "Contact & address",
 		cell: (s) => (
 			<span className="flex min-w-48 flex-col gap-1 text-small [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-fg-tertiary">
-				<a
-					href={`tel:${s.phone.replace(/\s/g, "")}`}
-					className="flex items-center gap-2 whitespace-nowrap text-fg-secondary no-underline hover:text-fg hover:underline"
-				>
-					<Phone aria-hidden="true" />
-					{s.phone}
-				</a>
-				<span className="flex items-center gap-2">
-					<MapPin aria-hidden="true" />
-					{s.area}
-				</span>
+				{s.phone ? (
+					<a
+						href={`tel:${s.phone.replace(/\s/g, "")}`}
+						className="flex items-center gap-2 whitespace-nowrap text-fg-secondary no-underline hover:text-fg hover:underline"
+					>
+						<Phone aria-hidden="true" />
+						{s.phone}
+					</a>
+				) : (
+					<span className="flex items-center gap-2 text-fg-tertiary">
+						<Phone aria-hidden="true" />
+						No phone on file
+					</span>
+				)}
+				{s.area && (
+					<span className="flex items-center gap-2">
+						<MapPin aria-hidden="true" />
+						{s.area}
+					</span>
+				)}
 			</span>
 		),
 	},
 	{
 		key: "materials",
 		header: "Materials supplied",
-		cell: (s) => (
-			<span className="flex max-w-80 flex-wrap gap-1">
-				{s.materials.map((m) => (
-					<Chip key={m.sku}>
-						{s.materialNames[m.sku] ?? m.sku} · {formatScore(scoreOf(m.ratings))}
-					</Chip>
-				))}
-			</span>
-		),
+		cell: (s) =>
+			s.materials.length > 0 ? (
+				<span className="flex max-w-80 flex-wrap gap-1">
+					{s.materials.map((m) => (
+						<Chip key={m.sku}>
+							{s.materialNames[m.sku] ?? m.sku} · {formatScore(scoreOf(m.ratings))}
+						</Chip>
+					))}
+				</span>
+			) : (
+				<span className="text-small text-fg-tertiary">None linked yet</span>
+			),
 	},
 	{
 		key: "rating",
@@ -142,10 +162,11 @@ export function toSupplierRows(catalog: SupplierCatalog): SupplierRow[] {
 			searchText: [
 				s.business,
 				s.contact,
-				...s.materials.map((m) => materialOf(catalog, m.sku).name),
+				s.area,
+				...s.materials.map((m) => `${materialOf(catalog, m.sku).name} ${m.sku}`),
 			].join(" "),
 		}))
-		.sort((a, b) => b.rating - a.rating);
+		.sort((a, b) => b.rating - a.rating || a.business.localeCompare(b.business));
 }
 
 /** "Walnut hardwood: 2 suppliers. Preferred: <supplier>." under the toolbar while a material is picked. */
@@ -170,9 +191,13 @@ function MaterialNote({ catalog }: { catalog: SupplierCatalog }) {
 export default function SuppliersTable({
 	catalog,
 	today,
+	canEdit,
+	onAdd,
 }: {
 	catalog: SupplierCatalog;
 	today: string;
+	canEdit?: boolean;
+	onAdd?: () => void;
 }) {
 	const data = toSupplierRows(catalog);
 	const { rows, pagination } = useTableRows({
@@ -208,7 +233,11 @@ export default function SuppliersTable({
 			value: (s) => (s.rating < 0 ? null : Number(s.rating.toFixed(1))),
 			kind: "number",
 		},
-		{ header: "On time (%)", value: (s) => s.onTimePercent, kind: "number" },
+		{
+			header: "On time (%)",
+			value: (s) => (s.deliveries > 0 ? s.onTimePercent : null),
+			kind: "number",
+		},
 	];
 
 	const exportSuppliers = async (format: ExportFormat) => {
@@ -230,7 +259,29 @@ export default function SuppliersTable({
 			columns={supplierColumns}
 			rows={rows}
 			pagination={pagination}
-			emptyMessage="No suppliers match your search. Try a business, contact or material name."
+			emptyState={
+				data.length === 0 ? (
+					<TableState
+						kind="empty"
+						title="No suppliers yet"
+						description="Add the businesses you buy timber, fabric, hardware, and finishes from so you can compare prices and raise purchase orders."
+						action={
+							canEdit && onAdd ? (
+								<Button variant="primary" onClick={onAdd}>
+									<Plus aria-hidden="true" />
+									Add supplier
+								</Button>
+							) : undefined
+						}
+					/>
+				) : (
+					<TableState
+						kind="filtered"
+						title="No matching suppliers"
+						description="Try a different business, contact, area, or material name, or clear the filter."
+					/>
+				)
+			}
 			toolbar={
 				<>
 					<TableToolbar

@@ -48,12 +48,14 @@ type Values = Record<`${typeof ADDRESS}:${string}`, string> & {
 /** Add a supplier, or edit one's contact, bank and terms. */
 export default function SupplierDrawer({
 	supplier,
+	busy = false,
 	onSave,
 	onClose,
 }: {
 	/** The supplier being edited; leave out to add one. */
 	supplier?: Supplier;
-	onSave: (details: SupplierDetails) => void;
+	busy?: boolean;
+	onSave: (details: SupplierDetails) => void | Promise<unknown>;
 	onClose: () => void;
 }) {
 	const methods = useForm<Values>({
@@ -146,11 +148,14 @@ export default function SupplierDrawer({
 		<Drawer
 			title={supplier ? `Edit ${supplier.business}` : "Add supplier"}
 			description="Fields marked optional can be left blank."
-			onClose={onClose}
+			onClose={() => {
+				if (!busy) onClose();
+			}}
 		>
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={busy}
 				rowPairs={[
 					nameRow("contact"),
 					...addressRowPairs(ADDRESS, country),
@@ -158,8 +163,8 @@ export default function SupplierDrawer({
 					["bank", "accountNumber"],
 				]}
 				hideRequiredMarks
-				onSubmit={(v) =>
-					onSave({
+				onSubmit={async (v) => {
+					await onSave({
 						contactTitle: v.contactTitle ?? "",
 						contactFirstName: v.contactFirstName.trim(),
 						contactSurname: v.contactSurname.trim(),
@@ -173,8 +178,8 @@ export default function SupplierDrawer({
 							accountName: v.accountName?.trim() ?? "",
 						},
 						notes: v.notes?.trim() ?? "",
-					})
-				}
+					});
+				}}
 				renderFooter={({ canSubmit }) => (
 					<>
 						<p className="text-small text-fg-tertiary">
@@ -184,9 +189,17 @@ export default function SupplierDrawer({
 						</p>
 						<div className="flex flex-wrap items-center gap-3">
 							<span className="flex-1" />
-							<Button onClick={onClose}>Cancel</Button>
-							<Button type="submit" variant="primary" disabled={!canSubmit}>
-								{supplier ? "Save changes" : "Add supplier"}
+							<Button onClick={onClose} disabled={busy}>
+								Cancel
+							</Button>
+							<Button type="submit" variant="primary" disabled={!canSubmit || busy}>
+								{busy
+									? supplier
+										? "Saving…"
+										: "Adding…"
+									: supplier
+										? "Save changes"
+										: "Add supplier"}
 							</Button>
 						</div>
 					</>

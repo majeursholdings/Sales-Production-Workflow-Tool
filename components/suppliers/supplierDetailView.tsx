@@ -14,6 +14,14 @@ import {
 	User,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+	addSupplierMaterialAction,
+	deleteSupplierAction,
+	rateSupplierMaterialAction,
+	removeSupplierMaterialAction,
+	setPreferredSupplierAction,
+	updateSupplierAction,
+} from "@/app/(dashboard)/suppliers/actions";
 import { LinkButton, buttonClasses } from "@/components/common/buttons";
 import { Card, CardHeader } from "@/components/common/card";
 import { ConfirmDialog } from "@/components/common/modal";
@@ -27,14 +35,6 @@ import {
 	plural,
 	type SupplierCatalog,
 } from "@/lib/suppliers";
-import {
-	addSupplierMaterialAction,
-	deleteSupplierAction,
-	rateSupplierMaterialAction,
-	removeSupplierMaterialAction,
-	setPreferredSupplierAction,
-	updateSupplierAction,
-} from "@/app/(dashboard)/suppliers/actions";
 import AddMaterialDrawer, { type NewMaterial } from "./addMaterialDrawer";
 import CompareSuppliersDrawer from "./compareSuppliersDrawer";
 import MaterialViewDrawer from "./materialViewDrawer";
@@ -79,13 +79,18 @@ function ContactLine({ icon, children }: { icon: ReactNode; children: ReactNode 
 export default function SupplierDetailView({
 	catalog,
 	supplierId,
+	canEdit = true,
+	canCreatePO = true,
 }: {
 	catalog: SupplierCatalog;
 	supplierId: string;
+	canEdit?: boolean;
+	canCreatePO?: boolean;
 }) {
 	const router = useRouter();
 	const [drawer, setDrawer] = useState<Drawer>(null);
 	const [removing, setRemoving] = useState<Removing>(null);
+	const [busy, setBusy] = useState(false);
 
 	const supplier = catalog.suppliers.find((s) => s.id === supplierId)!;
 	const link =
@@ -98,7 +103,10 @@ export default function SupplierDetailView({
 		action: Promise<{ ok: true } | { ok: false; message: string }>,
 		message: string,
 	) => {
+		if (busy) return false;
+		setBusy(true);
 		const result = await action;
+		setBusy(false);
 		if (!result.ok) {
 			toast.error(result.message);
 			return false;
@@ -133,7 +141,8 @@ export default function SupplierDetailView({
 	const saveDetails = (details: SupplierDetails) => {
 		const bankChanged =
 			details.bankDetails.accountNumber !== supplier.bankDetails.accountNumber ||
-			details.bankDetails.bank !== supplier.bankDetails.bank;
+			details.bankDetails.bank !== supplier.bankDetails.bank ||
+			details.bankDetails.accountName !== supplier.bankDetails.accountName;
 		return run(
 			updateSupplierAction(supplierId, details),
 			bankChanged
@@ -154,34 +163,53 @@ export default function SupplierDetailView({
 					{ label: supplier.business },
 				]}
 				pageTitle={supplier.business}
-				pageDescription={`${supplier.contact} · supplier since ${supplier.since}`}
+				pageDescription={[supplier.contact, `supplier since ${supplier.since}`]
+					.filter(Boolean)
+					.join(" · ")}
 				actions={
 					<Menu
 						label={`More actions for ${supplier.business}`}
 						triggerClassName={buttonClasses({ icon: true })}
 						trigger={<MoreVertical aria-hidden="true" />}
 					>
-						<MenuItem onSelect={() => window.location.assign(tel(supplier.phone))}>
-							<Phone aria-hidden="true" />
-							Call {supplier.contact.split(" ")[0]}
-						</MenuItem>
-						<MenuItem onSelect={() => router.push("/purchase-orders")}>
-							<FilePlus aria-hidden="true" />
-							New purchase order
-						</MenuItem>
-						<MenuItem onSelect={() => setDrawer({ kind: "addMaterial" })}>
-							<Plus aria-hidden="true" />
-							Add material
-						</MenuItem>
-						<MenuItem onSelect={() => setDrawer({ kind: "edit" })}>
-							<Pencil aria-hidden="true" />
-							Edit details
-						</MenuItem>
-						<div role="separator" className="my-1 h-px bg-line" />
-						<MenuItem tone="danger" onSelect={() => setRemoving({ kind: "supplier" })}>
-							<Trash2 aria-hidden="true" />
-							Delete supplier
-						</MenuItem>
+						{supplier.phone && (
+							<MenuItem onSelect={() => window.location.assign(tel(supplier.phone))}>
+								<Phone aria-hidden="true" />
+								Call {supplier.contact.split(" ")[0] || supplier.business}
+							</MenuItem>
+						)}
+						{canCreatePO && (
+							<MenuItem
+								onSelect={() =>
+									router.push(
+										`/purchase-orders/new?supplier=${encodeURIComponent(supplierId)}`,
+									)
+								}
+							>
+								<FilePlus aria-hidden="true" />
+								New purchase order
+							</MenuItem>
+						)}
+						{canEdit && (
+							<>
+								<MenuItem onSelect={() => setDrawer({ kind: "addMaterial" })}>
+									<Plus aria-hidden="true" />
+									Add material
+								</MenuItem>
+								<MenuItem onSelect={() => setDrawer({ kind: "edit" })}>
+									<Pencil aria-hidden="true" />
+									Edit details
+								</MenuItem>
+								<div role="separator" className="my-1 h-px bg-line" />
+								<MenuItem
+									tone="danger"
+									onSelect={() => setRemoving({ kind: "supplier" })}
+								>
+									<Trash2 aria-hidden="true" />
+									Delete supplier
+								</MenuItem>
+							</>
+						)}
 					</Menu>
 				}
 			/>
@@ -228,7 +256,11 @@ export default function SupplierDetailView({
 									<h2 id="supplier-orders-title" className="flex-1">
 										Recent purchase orders
 									</h2>
-									<LinkButton variant="ghost" size="sm" href="/purchase-orders">
+									<LinkButton
+										variant="ghost"
+										size="sm"
+										href={`/purchase-orders?purchaseOrders_search=${encodeURIComponent(supplier.business)}`}
+									>
 										See all
 									</LinkButton>
 								</CardHeader>
@@ -241,20 +273,26 @@ export default function SupplierDetailView({
 					<Card aria-labelledby="supplier-contact-title">
 						<h2 id="supplier-contact-title">Contact</h2>
 						<ul className="flex flex-col gap-2">
-							<ContactLine icon={<User aria-hidden="true" />}>
-								{supplier.contact}
-							</ContactLine>
-							<ContactLine icon={<Phone aria-hidden="true" />}>
-								<a href={tel(supplier.phone)}>{supplier.phone}</a>
-							</ContactLine>
+							{supplier.contact && (
+								<ContactLine icon={<User aria-hidden="true" />}>
+									{supplier.contact}
+								</ContactLine>
+							)}
+							{supplier.phone && (
+								<ContactLine icon={<Phone aria-hidden="true" />}>
+									<a href={tel(supplier.phone)}>{supplier.phone}</a>
+								</ContactLine>
+							)}
 							{supplier.email && (
 								<ContactLine icon={<Mail aria-hidden="true" />}>
 									<a href={`mailto:${supplier.email}`}>{supplier.email}</a>
 								</ContactLine>
 							)}
-							<ContactLine icon={<MapPin aria-hidden="true" />}>
-								{supplier.address}
-							</ContactLine>
+							{supplier.address && (
+								<ContactLine icon={<MapPin aria-hidden="true" />}>
+									{supplier.address}
+								</ContactLine>
+							)}
 						</ul>
 					</Card>
 					<Card aria-labelledby="supplier-bank-title">
@@ -289,20 +327,24 @@ export default function SupplierDetailView({
 					catalog={catalog}
 					supplier={supplier}
 					link={link}
+					canEdit={canEdit}
 					onRate={() => setDrawer({ kind: "rate", sku: link.sku })}
 					onCompare={() => setDrawer({ kind: "compare", sku: link.sku })}
 					onStopBuying={() => setRemoving({ kind: "material", sku: link.sku })}
 					onClose={() => setDrawer(null)}
 				/>
 			)}
-			{drawer?.kind === "rate" && link && (
+			{canEdit && drawer?.kind === "rate" && link && (
 				<RateMaterialDrawer
 					key={link.sku}
 					catalog={catalog}
 					supplier={supplier}
 					link={link}
+					busy={busy}
 					onSave={(draft) => saveRating(link.sku, draft)}
-					onClose={() => setDrawer(null)}
+					onClose={() => {
+						if (!busy) setDrawer(null);
+					}}
 				/>
 			)}
 			{drawer?.kind === "compare" && (
@@ -310,9 +352,14 @@ export default function SupplierDetailView({
 					catalog={catalog}
 					sku={drawer.sku}
 					currentSupplierId={supplierId}
+					canEdit={canEdit}
+					busy={busy}
 					onMakePreferred={async (id) => {
+						if (busy) return;
+						setBusy(true);
 						const business = catalog.suppliers.find((s) => s.id === id)?.business;
 						const result = await setPreferredSupplierAction(drawer.sku, id);
+						setBusy(false);
 						if (!result.ok) {
 							toast.error(result.message);
 							return;
@@ -321,51 +368,70 @@ export default function SupplierDetailView({
 							`${business} is now the preferred supplier for ${materialOf(catalog, drawer.sku).name.toLowerCase()}.`,
 						);
 					}}
-					onClose={() => setDrawer(null)}
+					onClose={() => {
+						if (!busy) setDrawer(null);
+					}}
 				/>
 			)}
-			{drawer?.kind === "addMaterial" && (
+			{canEdit && drawer?.kind === "addMaterial" && (
 				<AddMaterialDrawer
 					catalog={catalog}
 					supplier={supplier}
+					busy={busy}
 					onSave={addMaterial}
-					onClose={() => setDrawer(null)}
+					onClose={() => {
+						if (!busy) setDrawer(null);
+					}}
 				/>
 			)}
-			{drawer?.kind === "edit" && (
+			{canEdit && drawer?.kind === "edit" && (
 				<SupplierDrawer
 					supplier={supplier}
+					busy={busy}
 					onSave={saveDetails}
-					onClose={() => setDrawer(null)}
+					onClose={() => {
+						if (!busy) setDrawer(null);
+					}}
 				/>
 			)}
 
-			{removing?.kind === "supplier" && (
+			{canEdit && removing?.kind === "supplier" && (
 				<ConfirmDialog
 					title={`Delete ${supplier.business}?`}
 					confirmLabel="Delete supplier"
-					onCancel={() => setRemoving(null)}
+					busy={busy}
+					onCancel={() => {
+						if (!busy) setRemoving(null);
+					}}
 					onConfirm={async () => {
+						if (busy) return;
+						setBusy(true);
 						const result = await deleteSupplierAction(supplierId);
+						setBusy(false);
 						if (!result.ok) {
 							toast.error(result.message);
 							return;
 						}
-						toast.success(`${supplier.business} deleted.`);
+						toast.success(`${supplier.business} removed.`);
 						router.push("/suppliers");
 					}}
 				>
-					{supplier.business} supplies {plural(supplier.materials.length, "material")} and
-					has past purchase orders. Those orders keep its name, but you won&apos;t be able
-					to order from it again, and its ratings are removed from comparisons. This
-					can&apos;t be undone.
+					{supplier.business} supplies {plural(supplier.materials.length, "material")}
+					{supplier.purchaseOrders.length > 0
+						? ` and has ${plural(supplier.purchaseOrders.length, "past purchase order")}. Those orders keep its name, `
+						: ". "}
+					You won&apos;t be able to order from it unless you restore it later, and any
+					preferred parts will hand off to the next best supplier.
 				</ConfirmDialog>
 			)}
-			{removingSku && (
+			{canEdit && removingSku && (
 				<ConfirmDialog
 					title={`Stop buying ${materialOf(catalog, removingSku).name.toLowerCase()} from ${supplier.business}?`}
 					confirmLabel="Stop buying here"
-					onCancel={() => setRemoving(null)}
+					busy={busy}
+					onCancel={() => {
+						if (!busy) setRemoving(null);
+					}}
 					onConfirm={() => stopBuying(removingSku)}
 				>
 					It&apos;s removed from this supplier&apos;s materials and from comparisons.{" "}

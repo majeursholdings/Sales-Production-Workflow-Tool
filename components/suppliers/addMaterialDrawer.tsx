@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import Link from "next/link";
 import { Search } from "lucide-react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { Button } from "@/components/common/buttons";
@@ -29,12 +30,14 @@ export type NewMaterial = Pick<SupplierMaterial, "sku" | "price" | "leadDays" | 
 export default function AddMaterialDrawer({
 	catalog,
 	supplier,
+	busy = false,
 	onSave,
 	onClose,
 }: {
 	catalog: SupplierCatalog;
 	supplier: Supplier;
-	onSave: (material: NewMaterial) => void;
+	busy?: boolean;
+	onSave: (material: NewMaterial) => void | Promise<unknown>;
 	onClose: () => void;
 }) {
 	const formId = useId();
@@ -73,7 +76,12 @@ export default function AddMaterialDrawer({
 			label: "Their price",
 			placeholder: pricePlaceholder,
 			description: `Per ${unit}`,
-			validation: { validate: (v: string) => Number(v) > 0 || "Enter a price above ₦0" },
+			validation: {
+				validate: (v: string) => {
+					const n = Number(String(v ?? "").replace(/,/g, "").trim());
+					return (Number.isFinite(n) && n > 0) || "Enter a price above ₦0";
+				},
+			},
 		},
 		{
 			name: "leadDays",
@@ -98,13 +106,17 @@ export default function AddMaterialDrawer({
 		<Drawer
 			title={`Add a material ${supplier.business} supplies`}
 			description="Pick it from inventory. Other suppliers of the same material stay as they are."
-			onClose={onClose}
+			onClose={() => {
+				if (!busy) onClose();
+			}}
 			footer={
 				<>
 					<span className="flex-1" />
-					<Button onClick={onClose}>Cancel</Button>
-					<Button type="submit" form={formId} variant="primary" disabled={!sku}>
-						Add material
+					<Button onClick={onClose} disabled={busy}>
+						Cancel
+					</Button>
+					<Button type="submit" form={formId} variant="primary" disabled={!sku || busy}>
+						{busy ? "Adding…" : "Add material"}
 					</Button>
 				</>
 			}
@@ -116,7 +128,7 @@ export default function AddMaterialDrawer({
 				onSubmit={handleSubmit((v) =>
 					onSave({
 						sku: v.sku,
-						price: Number(v.price),
+						price: Number(String(v.price ?? "").replace(/,/g, "").trim()),
 						leadDays: Number(v.leadDays),
 						minOrder: v.minOrder?.trim() || "—",
 					}),
@@ -149,9 +161,22 @@ export default function AddMaterialDrawer({
 						>
 							{options.length === 0 && (
 								<p className="text-small text-fg-tertiary">
-									{q
-										? "No material matches. Try a different name or SKU."
-										: `${supplier.business} already supplies every material in inventory.`}
+									{catalog.materials.length === 0 ? (
+										<>
+											No parts in inventory yet.{" "}
+											<Link
+												href="/inventory"
+												className="font-bold text-accent-fg hover:underline"
+											>
+												Add parts in Inventory first
+											</Link>
+											.
+										</>
+									) : q ? (
+										"No material matches. Try a different name or SKU."
+									) : (
+										`${supplier.business} already supplies every material in inventory.`
+									)}
 								</p>
 							)}
 							{options.map((m) => {
@@ -160,6 +185,7 @@ export default function AddMaterialDrawer({
 									<button
 										key={m.sku}
 										type="button"
+										disabled={busy}
 										aria-pressed={ctrl.value === m.sku}
 										onClick={() => ctrl.onChange(m.sku)}
 										className={cn(
@@ -168,7 +194,7 @@ export default function AddMaterialDrawer({
 											"aria-pressed:border-accent aria-pressed:bg-accent-subtle",
 										)}
 									>
-										<MaterialThumb sku={m.sku} />
+										<MaterialThumb sku={m.sku} photoUrl={m.photoUrl} />
 										<span className="flex min-w-0 flex-1 flex-col">
 											<strong className="text-fg">{m.name}</strong>
 											<span className="text-small text-fg-secondary">

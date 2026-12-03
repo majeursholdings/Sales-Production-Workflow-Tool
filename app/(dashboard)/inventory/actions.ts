@@ -192,8 +192,8 @@ export async function savePartAction(
 		);
 	}
 
-	// The part's supplier sells it: list it in their catalogue so purchase orders
-	// to them offer it. Keeps their own price, lead time and ratings if already listed.
+	// The part's main supplier sells it and is marked preferred on supplier_materials,
+	// keeping Inventory and Suppliers atomically in sync (keeps existing supplier price/ratings).
 	if (p.supplierId) {
 		const { error: linkError } = await supabase
 			.from("supplier_materials")
@@ -203,6 +203,12 @@ export async function savePartAction(
 			);
 		if (linkError)
 			return fail(`Part saved, but linking it to the supplier failed: ${linkError.message}`);
+		const { error: prefError } = await supabase.rpc("set_preferred_supplier", {
+			p_sku: p.sku,
+			p_supplier_id: p.supplierId,
+		});
+		if (prefError)
+			return fail(`Part saved, but setting preferred supplier failed: ${prefError.message}`);
 	}
 
 	if (before?.photo_url && before.photo_url !== nextPhotoUrl) {

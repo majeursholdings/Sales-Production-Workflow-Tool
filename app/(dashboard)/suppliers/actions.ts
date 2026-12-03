@@ -1,5 +1,6 @@
 "use server";
 
+import dayjs from "dayjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
@@ -7,37 +8,50 @@ import { addressLine, countryName, type PostalAddress } from "@/lib/address";
 import { postalAddressSchema } from "@/lib/address/schema";
 import { joinName } from "@/lib/names";
 import { nameSchemaParts } from "@/lib/nameSchema";
+import { notifyUser } from "@/lib/notifications";
 import { scoreOf, supplierId as slugFor } from "@/lib/suppliers";
+import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const NO_ACCESS = "You don't have permission to change suppliers.";
+const MAX_MONEY = 1_000_000_000_000;
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const detailsSchema = z.object({
-	business: z.string().trim().min(2, "Business name is required"),
+	business: z.string().trim().min(2, "Business name is required").max(120, "Name is too long"),
 	contactTitle: nameSchemaParts.title,
 	contactFirstName: nameSchemaParts.firstName,
 	contactSurname: nameSchemaParts.surname,
 	addressParts: postalAddressSchema,
-	phone: z.string().trim().default(""),
-	email: z.string().trim().default(""),
+	phone: z.string().trim().max(40).default(""),
+	email: z
+		.string()
+		.trim()
+		.max(200)
+		.default("")
+		.refine((v) => !v || z.email().safeParse(v).success, "Please enter a valid email address."),
 	bankDetails: z.object({
-		bank: z.string().trim().default(""),
-		accountNumber: z.string().trim().default(""),
-		accountName: z.string().trim().default(""),
+		bank: z.string().trim().max(120).default(""),
+		accountNumber: z
+			.string()
+			.trim()
+			.default("")
+			.refine((v) => !v || /^\d{10}$/.test(v), "Account number must be 10 digits."),
+		accountName: z.string().trim().max(120).default(""),
 	}),
-	notes: z.string().trim().default(""),
+	notes: z.string().trim().max(2000).default(""),
 });
 
 const materialSchema = z.object({
 	sku: z.string().trim().min(1),
-	price: z.number().nonnegative(),
-	leadDays: z.number().int().nonnegative(),
-	minOrder: z.string().trim().default(""),
+	price: z.number().nonnegative("Price cannot be negative").max(MAX_MONEY),
+	leadDays: z.number().int("Enter whole days").min(0).max(999),
+	minOrder: z.string().trim().max(120).default(""),
 });
 
 const rating = z.number().int().min(1).max(5);
 const ratingSchema = materialSchema.omit({ sku: true }).extend({
-	ratingNote: z.string().trim().default(""),
+	ratingNote: z.string().trim().max(1000).default(""),
 	ratings: z.object({ quality: rating, reliability: rating, availability: rating }),
 	preferred: z.boolean(),
 });
@@ -51,7 +65,10 @@ function revalidateProcurement(id?: string) {
 	revalidatePath("/suppliers");
 	if (id) revalidatePath(`/suppliers/${id}`);
 	revalidatePath("/inventory");
-	revalidatePath("/purchase-orders");
+	revalidatePath("/purchase-orders", "layout");
+	revalidatePath("/cost-requests");
+	revalidatePath("/finance");
+	revalidatePath("/");
 }
 
 const detailsColumns = (d: z.output<typeof detailsSchema>) => ({
@@ -71,6 +88,80 @@ const detailsColumns = (d: z.output<typeof detailsSchema>) => ({
 	notes: d.notes,
 });
 
+const maskAccount = (acc: string) => (acc.length >= 4 ? `•••• ${acc.slice(-4)}` : acc || "—");
+
+async function notifyAccountingBankChange(
+	supplierId: string,
+	business: string,
+	actorId: string,
+	actorName: string,
+) {
+	if (!hasAdminClient()) return;
+	const admin = createAdminClient();
+	const { data: roleRows } = await admin
+		.from("user_roles")
+		.select("user_id")
+		.eq("role", "accounting");
+	const ids = [...new Set((roleRows ?? []).map((r) => r.user_id as string))].filter(
+		(uid) => uid !== actorId,
+	);
+	await Promise.all(
+		ids.map((userId) =>
+			notifyUser({
+				userId,
+				eventId: "supplier_bank_changed",
+				title: `Bank details changed: ${business}`,
+				body: `${actorName} updated bank details for ${business}. Please confirm by phone before the next payment.`,
+				href: `/suppliers/${supplierId}`,
+				entityType: "supplier",
+				entityId: supplierId,
+			}),
+		),
+	);
+}
+
+/** Finds the highest-scoring remaining active supplier for `sku` (excluding `excludeSupplierId`). */
+async function bestOtherSupplierFor(
+	supabase: Awaited<ReturnType<typeof createClient>>,
+	sku: string,
+	excludeSupplierId: string,
+): Promise<string | null> {
+	const { data: others } = await supabase
+		.from("supplier_materials")
+		.select("supplier_id, quality, reliability, availability, suppliers!inner(is_active)")
+		.eq("sku", sku)
+		.neq("supplier_id", excludeSupplierId)
+		.eq("suppliers.is_active", true);
+
+	const best = (others ?? [])
+		.map((o) => ({
+			id: o.supplier_id as string,
+			score:
+				scoreOf(
+					o.quality === null
+						? null
+						: {
+								quality: Number(o.quality),
+								reliability: Number(o.reliability),
+								availability: Number(o.availability),
+							},
+				) ?? -1,
+		}))
+		.sort((a, b) => b.score - a.score)[0];
+
+	return best?.id ?? null;
+}
+
+/** Atomically syncs BOTH `supplier_materials.is_preferred` AND `parts.supplier_id`. */
+async function setPreferred(sku: string, id: string | null): Promise<string | null> {
+	const supabase = await createClient();
+	const { error } = await supabase.rpc("set_preferred_supplier", {
+		p_sku: sku,
+		p_supplier_id: id ?? "",
+	});
+	return error?.message ?? null;
+}
+
 export async function createSupplierAction(
 	raw: z.input<typeof detailsSchema>,
 ): Promise<ActionResult<{ id: string }>> {
@@ -80,8 +171,23 @@ export async function createSupplierAction(
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid supplier.");
 
 	const supabase = await createClient();
-	const { data: existing } = await supabase.from("suppliers").select("id");
-	const id = slugFor(parsed.data.business, new Set((existing ?? []).map((s) => s.id)));
+	const { data: existing, error: readError } = await supabase
+		.from("suppliers")
+		.select("id, business, is_active");
+	if (readError) return fail(readError.message);
+
+	const duplicate = (existing ?? []).find(
+		(s) => (s.business as string).trim().toLowerCase() === parsed.data.business.toLowerCase(),
+	);
+	if (duplicate) {
+		return fail(
+			duplicate.is_active
+				? `A supplier named "${parsed.data.business}" already exists.`
+				: `"${parsed.data.business}" was previously removed. Restore it from the Removed suppliers section instead.`,
+		);
+	}
+
+	const id = slugFor(parsed.data.business, new Set((existing ?? []).map((s) => s.id as string)));
 
 	const { error } = await supabase
 		.from("suppliers")
@@ -110,11 +216,13 @@ export async function updateSupplierAction(
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid supplier.");
 
 	const supabase = await createClient();
-	const { data: before } = await supabase
+	const { data: before, error: readError } = await supabase
 		.from("suppliers")
-		.select("bank_name, account_number")
+		.select("business, bank_name, account_number, account_name")
 		.eq("id", id)
 		.maybeSingle();
+	if (readError) return fail(readError.message);
+	if (!before) return fail("Supplier not found.");
 
 	const { error } = await supabase
 		.from("suppliers")
@@ -123,27 +231,56 @@ export async function updateSupplierAction(
 	if (error) return fail(error.message);
 
 	const bankChanged =
-		before &&
-		(before.bank_name !== parsed.data.bankDetails.bank ||
-			before.account_number !== parsed.data.bankDetails.accountNumber);
-	await supabase.from("audit_logs").insert({
-		actor_id: actor.id,
-		action: bankChanged ? "supplier.bank_changed" : "supplier.updated",
-		entity_type: "supplier",
-		entity_id: id,
-		new_values: { business: parsed.data.business },
-	});
+		before.bank_name !== parsed.data.bankDetails.bank ||
+		before.account_number !== parsed.data.bankDetails.accountNumber ||
+		before.account_name !== parsed.data.bankDetails.accountName;
+
+	await Promise.all([
+		supabase.from("audit_logs").insert({
+			actor_id: actor.id,
+			action: bankChanged ? "supplier.bank_changed" : "supplier.updated",
+			entity_type: "supplier",
+			entity_id: id,
+			old_values: bankChanged
+				? {
+						bank_name: before.bank_name,
+						account_number: maskAccount(String(before.account_number ?? "")),
+						account_name: before.account_name,
+					}
+				: { business: before.business },
+			new_values: bankChanged
+				? {
+						business: parsed.data.business,
+						bank_name: parsed.data.bankDetails.bank,
+						account_number: maskAccount(parsed.data.bankDetails.accountNumber),
+						account_name: parsed.data.bankDetails.accountName,
+					}
+				: { business: parsed.data.business },
+		}),
+		bankChanged
+			? notifyAccountingBankChange(id, parsed.data.business, actor.id, actor.name)
+			: null,
+	]);
 
 	revalidateProcurement(id);
 	return { ok: true };
 }
 
-/** Deactivates the supplier so past purchase orders keep its name, and drops its materials. */
+/** Deactivates the supplier (preserving past POs), removes its catalogue rows, and hands off preferred parts. */
 export async function deleteSupplierAction(id: string): Promise<ActionResult> {
 	const actor = await userWith("materials.edit");
 	if (!actor) return fail(NO_ACCESS);
 
 	const supabase = await createClient();
+	const [{ data: supplier, error: supError }, { data: affectedParts, error: partsError }] =
+		await Promise.all([
+			supabase.from("suppliers").select("id, business").eq("id", id).maybeSingle(),
+			supabase.from("parts").select("sku").eq("supplier_id", id),
+		]);
+	if (supError) return fail(supError.message);
+	if (partsError) return fail(partsError.message);
+	if (!supplier) return fail("Supplier not found.");
+
 	const { error: linkError } = await supabase
 		.from("supplier_materials")
 		.delete()
@@ -153,11 +290,49 @@ export async function deleteSupplierAction(id: string): Promise<ActionResult> {
 	const { error } = await supabase.from("suppliers").update({ is_active: false }).eq("id", id);
 	if (error) return fail(error.message);
 
+	// Reassign parts that pointed to this supplier to the best remaining active supplier (or null)
+	for (const part of affectedParts ?? []) {
+		const sku = part.sku as string;
+		const nextId = await bestOtherSupplierFor(supabase, sku, id);
+		const prefErr = await setPreferred(sku, nextId);
+		if (prefErr) {
+			console.error(`Failed to reassign preferred supplier for ${sku}:`, prefErr);
+		}
+	}
+
 	await supabase.from("audit_logs").insert({
 		actor_id: actor.id,
 		action: "supplier.deleted",
 		entity_type: "supplier",
 		entity_id: id,
+		old_values: { business: supplier.business },
+	});
+
+	revalidateProcurement(id);
+	return { ok: true };
+}
+
+/** Restores a previously deactivated supplier so it can be ordered from again. */
+export async function restoreSupplierAction(id: string): Promise<ActionResult> {
+	const actor = await userWith("materials.edit");
+	if (!actor) return fail(NO_ACCESS);
+
+	const supabase = await createClient();
+	const { data, error } = await supabase
+		.from("suppliers")
+		.update({ is_active: true })
+		.eq("id", id)
+		.eq("is_active", false)
+		.select("id, business");
+	if (error) return fail(error.message);
+	if (!data?.length) return fail("Supplier not found or already active.");
+
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "supplier.restored",
+		entity_type: "supplier",
+		entity_id: id,
+		new_values: { business: data[0].business },
 	});
 
 	revalidateProcurement(id);
@@ -168,65 +343,102 @@ export async function addSupplierMaterialAction(
 	id: string,
 	raw: z.input<typeof materialSchema>,
 ): Promise<ActionResult> {
-	if (!(await userWith("materials.edit"))) return fail(NO_ACCESS);
+	const actor = await userWith("materials.edit");
+	if (!actor) return fail(NO_ACCESS);
 	const parsed = materialSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid material.");
 
+	const price = round2(parsed.data.price);
 	const supabase = await createClient();
-	const { error } = await supabase.from("supplier_materials").insert({
-		supplier_id: id,
-		sku: parsed.data.sku,
-		price: parsed.data.price,
-		lead_days: parsed.data.leadDays,
-		min_order: parsed.data.minOrder,
-	});
+
+	const [{ data: sup, error: supError }, { data: part, error: partError }] = await Promise.all([
+		supabase.from("suppliers").select("id").eq("id", id).eq("is_active", true).maybeSingle(),
+		supabase.from("parts").select("sku, supplier_id").eq("sku", parsed.data.sku).maybeSingle(),
+	]);
+	if (supError) return fail(supError.message);
+	if (partError) return fail(partError.message);
+	if (!sup) return fail("Supplier not found or inactive.");
+	if (!part) return fail(`Part ${parsed.data.sku} not found in inventory.`);
+
+	const { error } = await supabase.from("supplier_materials").upsert(
+		{
+			supplier_id: id,
+			sku: parsed.data.sku,
+			price,
+			lead_days: parsed.data.leadDays,
+			min_order: parsed.data.minOrder,
+		},
+		{ onConflict: "supplier_id,sku" },
+	);
 	if (error) return fail(error.message);
+
+	// If the part has no preferred supplier yet, make this supplier preferred on both sides
+	if (!part.supplier_id) {
+		const prefErr = await setPreferred(parsed.data.sku, id);
+		if (prefErr) return fail(prefErr);
+	}
+
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "supplier_material.added",
+		entity_type: "supplier",
+		entity_id: id,
+		new_values: { sku: parsed.data.sku, price, lead_days: parsed.data.leadDays },
+	});
 
 	revalidateProcurement(id);
 	return { ok: true };
 }
 
 export async function removeSupplierMaterialAction(id: string, sku: string): Promise<ActionResult> {
-	if (!(await userWith("materials.edit"))) return fail(NO_ACCESS);
+	const actor = await userWith("materials.edit");
+	if (!actor) return fail(NO_ACCESS);
 
 	const supabase = await createClient();
-	const { error } = await supabase
-		.from("supplier_materials")
-		.delete()
-		.eq("supplier_id", id)
-		.eq("sku", sku);
+	const [{ data: part, error: partError }, { error }] = await Promise.all([
+		supabase.from("parts").select("supplier_id").eq("sku", sku).maybeSingle(),
+		supabase.from("supplier_materials").delete().eq("supplier_id", id).eq("sku", sku),
+	]);
+	if (partError) return fail(partError.message);
 	if (error) return fail(error.message);
+
+	// If this supplier was the part's preferred supplier, hand off to the best remaining active supplier (or null)
+	if (part?.supplier_id === id) {
+		const nextId = await bestOtherSupplierFor(supabase, sku, id);
+		const prefErr = await setPreferred(sku, nextId);
+		if (prefErr) return fail(prefErr);
+	}
+
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "supplier_material.removed",
+		entity_type: "supplier",
+		entity_id: id,
+		old_values: { sku },
+	});
 
 	revalidateProcurement(id);
 	return { ok: true };
-}
-
-/** Makes `id` the one preferred supplier for `sku`, or clears it when `id` is null. */
-async function setPreferred(sku: string, id: string | null) {
-	const supabase = await createClient();
-	const { error: clearError } = await supabase
-		.from("supplier_materials")
-		.update({ is_preferred: false })
-		.eq("sku", sku)
-		.eq("is_preferred", true);
-	if (clearError) return clearError.message;
-	if (!id) return null;
-
-	const { error } = await supabase
-		.from("supplier_materials")
-		.update({ is_preferred: true })
-		.eq("sku", sku)
-		.eq("supplier_id", id);
-	return error?.message ?? null;
 }
 
 export async function setPreferredSupplierAction(
 	sku: string,
 	id: string | null,
 ): Promise<ActionResult> {
-	if (!(await userWith("materials.edit"))) return fail(NO_ACCESS);
+	const actor = await userWith("materials.edit");
+	if (!actor) return fail(NO_ACCESS);
 	const error = await setPreferred(sku, id);
 	if (error) return fail(error);
+
+	const supabase = await createClient();
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "supplier.preferred_changed",
+		entity_type: "part",
+		entity_id: sku,
+		new_values: { supplier_id: id },
+	});
+
 	revalidateProcurement(id ?? undefined);
 	return { ok: true };
 }
@@ -241,55 +453,56 @@ export async function rateSupplierMaterialAction(
 	const parsed = ratingSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid rating.");
 	const d = parsed.data;
+	const price = round2(d.price);
 
 	const supabase = await createClient();
-	const { data: before, error } = await supabase
+	const { data: before } = await supabase
 		.from("supplier_materials")
-		.update({
-			price: d.price,
+		.select("is_preferred")
+		.eq("supplier_id", id)
+		.eq("sku", sku)
+		.maybeSingle();
+
+	const { error } = await supabase.from("supplier_materials").upsert(
+		{
+			supplier_id: id,
+			sku,
+			price,
 			lead_days: d.leadDays,
 			min_order: d.minOrder,
 			quality: d.ratings.quality,
 			reliability: d.ratings.reliability,
 			availability: d.ratings.availability,
 			rating_note: d.ratingNote,
-			rated_on: new Date().toISOString().slice(0, 10),
+			rated_on: dayjs().format("YYYY-MM-DD"),
 			rated_by: actor.name,
-		})
-		.eq("supplier_id", id)
-		.eq("sku", sku)
-		.select("is_preferred")
-		.single();
+		},
+		{ onConflict: "supplier_id,sku" },
+	);
 	if (error) return fail(error.message);
 
 	let preferError: string | null = null;
 	if (d.preferred) {
 		preferError = await setPreferred(sku, id);
 	} else if (before?.is_preferred) {
-		// No longer preferred here: hand it to the best-scoring other supplier
-		const { data: others } = await supabase
-			.from("supplier_materials")
-			.select("supplier_id, quality, reliability, availability")
-			.eq("sku", sku)
-			.neq("supplier_id", id);
-		const best = (others ?? [])
-			.map((o) => ({
-				id: o.supplier_id as string,
-				score:
-					scoreOf(
-						o.quality === null
-							? null
-							: {
-									quality: o.quality,
-									reliability: o.reliability,
-									availability: o.availability,
-								},
-					) ?? -1,
-			}))
-			.sort((a, b) => b.score - a.score)[0];
-		preferError = await setPreferred(sku, best?.id ?? null);
+		const nextId = await bestOtherSupplierFor(supabase, sku, id);
+		preferError = await setPreferred(sku, nextId);
 	}
 	if (preferError) return fail(preferError);
+
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "supplier_material.rated",
+		entity_type: "supplier",
+		entity_id: id,
+		new_values: {
+			sku,
+			price,
+			lead_days: d.leadDays,
+			ratings: d.ratings,
+			preferred: d.preferred,
+		},
+	});
 
 	revalidateProcurement(id);
 	return { ok: true };

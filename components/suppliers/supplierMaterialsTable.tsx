@@ -24,6 +24,7 @@ type MaterialRow = SupplierMaterial & {
 	id: string;
 	name: string;
 	unit: string;
+	photoUrl?: string;
 	score: number | null;
 	preferred: boolean;
 	cmp: ReturnType<typeof compareOffer>;
@@ -42,7 +43,7 @@ export const materialColumns = (onView?: (sku: string) => void): ColumnDef<Mater
 		header: "Material",
 		cell: (m) => (
 			<span className="flex min-w-48 items-center gap-3">
-				<MaterialThumb sku={m.sku} />
+				<MaterialThumb sku={m.sku} photoUrl={m.photoUrl} />
 				<span className="flex min-w-0 flex-col">
 					<span className="font-bold text-fg">{m.name}</span>
 					<span className="text-small text-fg-tertiary">{m.sku}</span>
@@ -126,6 +127,7 @@ export default function SupplierMaterialsTable({
 			id: m.sku,
 			name: material.name,
 			unit: material.unit,
+			photoUrl: material.photoUrl,
 			score: scoreOf(m.ratings),
 			preferred: preferredSupplierId(catalog, m.sku) === supplier.id,
 			cmp: compareOffer(catalog, supplier.id, m.sku),

@@ -20,6 +20,8 @@ export default function CompareSuppliersDrawer({
 	catalog,
 	sku,
 	currentSupplierId,
+	canEdit = true,
+	busy = false,
 	onMakePreferred,
 	onClose,
 }: {
@@ -27,7 +29,9 @@ export default function CompareSuppliersDrawer({
 	sku: string;
 	/** The supplier whose page this opened from. */
 	currentSupplierId: string;
-	onMakePreferred: (supplierId: string) => void;
+	canEdit?: boolean;
+	busy?: boolean;
+	onMakePreferred: (supplierId: string) => void | Promise<void>;
 	onClose: () => void;
 }) {
 	const material = materialOf(catalog, sku);
@@ -75,7 +79,9 @@ export default function CompareSuppliersDrawer({
 								<span className="flex min-w-48 flex-1 flex-col gap-0.5">
 									<strong className="text-fg">{o.supplier.business}</strong>
 									<span className="text-small text-fg-tertiary">
-										{o.supplier.onTimePercent}% on time overall
+										{o.supplier.deliveries > 0
+											? `${o.supplier.onTimePercent}% on time overall`
+											: "No deliveries yet"}
 									</span>
 								</span>
 								<span className="flex flex-col items-end">
@@ -127,12 +133,13 @@ export default function CompareSuppliersDrawer({
 								<p className="text-small text-fg-tertiary">Not rated yet.</p>
 							)}
 							<div className="flex flex-wrap items-center gap-3">
-								{!preferred && (
+								{canEdit && !preferred && (
 									<Button
 										size="sm"
+										disabled={busy}
 										onClick={() => onMakePreferred(o.supplier.id)}
 									>
-										Make preferred
+										{busy ? "Saving…" : "Make preferred"}
 									</Button>
 								)}
 								{isCurrent ? (

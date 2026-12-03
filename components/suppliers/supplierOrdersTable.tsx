@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { DataTable, StatusBadge, TableState, type ColumnDef } from "@/components/tables";
 import { wholeNaira } from "@/lib/quoteBuilder";
 import { PO_STATUS, dateLabel, type SupplierPurchaseOrder } from "@/lib/suppliers";
@@ -13,7 +14,12 @@ export const orderColumns: ColumnDef<OrderRow>[] = [
 		header: "Purchase order",
 		cell: (po) => (
 			<span className="flex flex-col">
-				<span className="font-bold whitespace-nowrap text-fg">{po.number}</span>
+				<Link
+					href={`/purchase-orders?purchaseOrders_search=${encodeURIComponent(po.number)}`}
+					className="font-bold whitespace-nowrap text-fg no-underline hover:underline"
+				>
+					{po.number}
+				</Link>
 				<span className="text-small text-fg-tertiary">{dateLabel(po.date)}</span>
 			</span>
 		),

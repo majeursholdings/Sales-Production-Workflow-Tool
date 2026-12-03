@@ -30,6 +30,7 @@ export default function MaterialViewDrawer({
 	catalog,
 	supplier,
 	link,
+	canEdit = true,
 	onRate,
 	onCompare,
 	onStopBuying,
@@ -38,6 +39,7 @@ export default function MaterialViewDrawer({
 	catalog: SupplierCatalog;
 	supplier: Supplier;
 	link: SupplierMaterial;
+	canEdit?: boolean;
 	onRate: () => void;
 	onCompare: () => void;
 	onStopBuying: () => void;
@@ -54,22 +56,27 @@ export default function MaterialViewDrawer({
 			onClose={onClose}
 			footer={
 				<>
-					<Button variant="ghost" className="text-danger-fg" onClick={onStopBuying}>
-						Stop buying here
-					</Button>
+					{canEdit && (
+						<Button variant="ghost" className="text-danger-fg" onClick={onStopBuying}>
+							Stop buying here
+						</Button>
+					)}
 					<span className="flex-1" />
 					<Button onClick={onCompare}>Compare suppliers</Button>
-					<Button variant="primary" onClick={onRate}>
-						Rate and update price
-					</Button>
+					{canEdit && (
+						<Button variant="primary" onClick={onRate}>
+							Rate and update price
+						</Button>
+					)}
 				</>
 			}
 		>
 			<div className="flex items-center gap-4">
 				<MaterialThumb
 					sku={link.sku}
+					photoUrl={material.photoUrl}
 					size="lg"
-					label={`Photo of ${material.name} (placeholder)`}
+					label={`Photo of ${material.name}`}
 				/>
 				<div className="flex flex-col gap-1">
 					<span className="font-display text-total tabular">
