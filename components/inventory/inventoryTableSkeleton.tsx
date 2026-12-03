@@ -8,7 +8,7 @@ export default function InventoryTableSkeleton() {
 	return (
 		<DataTable
 			tableId={INVENTORY_TABLE_ID}
-			columns={partColumns(() => {})}
+			columns={partColumns({ canViewPrices: true, canEdit: true, onEdit: () => {} })}
 			rows={[]}
 			loading
 			page={1}

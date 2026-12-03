@@ -17,39 +17,48 @@ const money = (n: number) =>
 	`₦${n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const onKey = (supplierId: string) => `on:${supplierId}`;
 const qtyKey = (sku: string) => `qty:${sku}`;
-const wholeNumber = (v: unknown) => {
-	const n = Number(v);
-	return Number.isInteger(n) && n > 0 ? n : 0;
+const positiveQty = (v: unknown) => {
+	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	if (!cleaned) return 0;
+	const n = Number(cleaned);
+	return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
 /** Suggested draft orders, one per supplier: untick a supplier or change quantities, then create the drafts. */
 export default function RaiseOrdersDrawer({
 	groups,
 	approvalLimit,
+	busy,
 	onCreate,
 	onClose,
 }: {
 	groups: OrderGroup[];
 	/** Orders over this go to the MD or GM first. */
 	approvalLimit: number;
+	busy: boolean;
 	/** The ticked groups with the quantities as set. */
 	onCreate: (groups: OrderGroup[]) => void;
 	onClose: () => void;
 }) {
 	const formId = useId();
+	const orderableGroups = groups.filter((g) => Boolean(g.supplierId));
+	const unassignedCount = groups
+		.filter((g) => !g.supplierId)
+		.reduce((sum, g) => sum + g.lines.length, 0);
+
 	const form = useForm<Values>({
 		mode: "onTouched",
 		defaultValues: Object.fromEntries([
-			...groups.map((g) => [onKey(g.supplierId), true]),
-			...groups.flatMap((g) => g.lines.map((l) => [qtyKey(l.sku), String(l.qty)])),
+			...orderableGroups.map((g) => [onKey(g.supplierId), true]),
+			...orderableGroups.flatMap((g) => g.lines.map((l) => [qtyKey(l.sku), String(l.qty)])),
 		]),
 	});
 	const { control, register, getValues, setValue, handleSubmit, formState } = form;
 	const values = useWatch({ control }) as Values;
 
-	const qtyOf = (sku: string) => wholeNumber(values[qtyKey(sku)]);
+	const qtyOf = (sku: string) => positiveQty(values[qtyKey(sku)]);
 	const totalOf = (g: OrderGroup) => g.lines.reduce((sum, l) => sum + qtyOf(l.sku) * l.price, 0);
-	const picked = groups
+	const picked = orderableGroups
 		.filter((g) => values[onKey(g.supplierId)])
 		.map((g) => ({
 			...g,
@@ -97,13 +106,13 @@ export default function RaiseOrdersDrawer({
 							type: "text",
 							label: `${l.name} quantity`,
 							hideLabel: true,
-							inputMode: "numeric",
-							disabled: !on,
+							inputMode: "decimal",
+							disabled: !on || busy,
 							className: "[&_input]:text-end",
 							validation: {
 								validate: (v: string, all: Values) =>
 									!all[onKey(g.supplierId)] ||
-									wholeNumber(v) > 0 ||
+									positiveQty(v) > 0 ||
 									"Enter a quantity",
 							},
 						})}
@@ -135,23 +144,29 @@ export default function RaiseOrdersDrawer({
 		<Drawer
 			title="Raise purchase orders"
 			description="Parts short for job cards or at their reorder level, grouped by supplier. One draft order per supplier."
-			onClose={onClose}
+			onClose={() => {
+				if (!busy) onClose();
+			}}
 			footer={
 				<>
 					<LinkButton variant="ghost" size="sm" href="/purchase-orders/new">
 						Start a blank order instead
 					</LinkButton>
 					<span className="flex-1" />
-					<Button onClick={onClose}>Cancel</Button>
+					<Button onClick={onClose} disabled={busy}>
+						Cancel
+					</Button>
 					<Button
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={picked.length === 0}
+						disabled={picked.length === 0 || busy}
 					>
-						{picked.length === 0
-							? "Create draft orders"
-							: `Create ${plural(picked.length, "draft order")}`}
+						{busy
+							? "Creating…"
+							: picked.length === 0
+								? "Create draft orders"
+								: `Create ${plural(picked.length, "draft order")}`}
 					</Button>
 				</>
 			}
@@ -162,13 +177,26 @@ export default function RaiseOrdersDrawer({
 				className="flex flex-col gap-4"
 				onSubmit={handleSubmit(() => onCreate(picked))}
 			>
-				{groups.length === 0 && (
+				{orderableGroups.length === 0 && (
 					<p className="text-body text-fg-secondary">
-						Nothing to order: no part is short for a job card or at its reorder level.
+						{unassignedCount > 0
+							? "Parts are short, but none have a supplier assigned yet. Edit each part to pick a main supplier first."
+							: "Nothing to order: no part is short for a job card or at its reorder level."}
 					</p>
 				)}
 
-				{groups.map((g) => {
+				{unassignedCount > 0 && orderableGroups.length > 0 && (
+					<p
+						role="status"
+						className="rounded-md border border-warning-line bg-warning-subtle p-3 text-small text-fg"
+					>
+						{plural(unassignedCount, "part")} ha{unassignedCount === 1 ? "s" : "ve"} no
+						supplier assigned and {unassignedCount === 1 ? "is" : "are"} skipped here.
+						Assign a main supplier to include {unassignedCount === 1 ? "it" : "them"}.
+					</p>
+				)}
+
+				{orderableGroups.map((g) => {
 					const on = !!values[onKey(g.supplierId)];
 					return (
 						<DataTable
@@ -184,6 +212,7 @@ export default function RaiseOrdersDrawer({
 										{field({
 											name: onKey(g.supplierId),
 											type: "checkbox",
+											disabled: busy,
 											label: (
 												<span className="flex flex-col">
 													<strong className="text-fg">

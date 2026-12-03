@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/common/badge";
+import { Button } from "@/components/common/buttons";
 import {
 	DataTable,
 	ExportMenu,
 	IconButton,
+	TableState,
 	TableToolbar,
 	exportRows,
 	useTableRows,
@@ -37,7 +39,7 @@ export type PartRow = Part & {
 	/** "low" and/or "short", for the Show filter. */
 	flags: string[];
 	supplierName: string;
-	/** "1 other supplier", "Only supplier". */
+	/** "1 other supplier", "Only supplier", or "" when no supplier is set. */
 	supplierNote: string;
 	updatedLabel: string;
 	searchText: string;
@@ -52,6 +54,7 @@ export function toPartRows(
 	return inventory.parts
 		.map((p) => {
 			const flag = stockFlag(p);
+			const supplier = catalog.suppliers.find((s) => s.id === p.supplierId);
 			const others = offersFor(catalog, p.sku).filter(
 				(o) => o.supplier.id !== p.supplierId,
 			).length;
@@ -60,22 +63,30 @@ export function toPartRows(
 				available: availableOf(p),
 				flag,
 				flags: [flag ? "low" : "", shortSkus.has(p.sku) ? "short" : ""].filter(Boolean),
-				supplierName:
-					catalog.suppliers.find((s) => s.id === p.supplierId)?.business ??
-					"No supplier set",
-				supplierNote: others
-					? `${others} other supplier${others === 1 ? "" : "s"}`
-					: "Only supplier",
+				supplierName: supplier?.business ?? "No supplier set",
+				supplierNote: supplier
+					? others
+						? `${others} other supplier${others === 1 ? "" : "s"}`
+						: "Only supplier"
+					: "",
 				updatedLabel: costUpdatedLabel(p, today),
-				searchText: `${p.name} ${p.sku}`,
+				searchText: `${p.name} ${p.sku} ${p.spec}`,
 			};
 		})
 		.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The table's columns. `onEdit` opens a part's edit drawer. */
-export function partColumns(onEdit: (part: PartRow) => void): ColumnDef<PartRow>[] {
-	return [
+/** The table's columns. Prices and edit controls follow the signed-in role's permissions. */
+export function partColumns({
+	canViewPrices,
+	canEdit,
+	onEdit,
+}: {
+	canViewPrices: boolean;
+	canEdit: boolean;
+	onEdit: (part: PartRow) => void;
+}): ColumnDef<PartRow>[] {
+	const cols: ColumnDef<PartRow>[] = [
 		{
 			key: "part",
 			header: "Part",
@@ -85,7 +96,7 @@ export function partColumns(onEdit: (part: PartRow) => void): ColumnDef<PartRow>
 					<span className="flex min-w-0 flex-col">
 						<strong className="text-fg">{p.name}</strong>
 						<span className="text-small text-fg-tertiary">
-							{p.sku} · {p.category} · {p.spec}
+							{[p.sku, p.category, p.spec].filter(Boolean).join(" · ")}
 						</span>
 					</span>
 				</span>
@@ -96,7 +107,7 @@ export function partColumns(onEdit: (part: PartRow) => void): ColumnDef<PartRow>
 			header: "Preferred supplier",
 			cell: (p) => (
 				<span className="flex min-w-40 flex-col">
-					{p.supplierId ? (
+					{p.supplierId && p.supplierName !== "No supplier set" ? (
 						<Link
 							href={`/suppliers/${p.supplierId}`}
 							className="text-fg no-underline hover:underline"
@@ -106,7 +117,9 @@ export function partColumns(onEdit: (part: PartRow) => void): ColumnDef<PartRow>
 					) : (
 						<span className="text-fg-secondary">{p.supplierName}</span>
 					)}
-					<span className="text-small text-fg-tertiary">{p.supplierNote}</span>
+					{p.supplierNote && (
+						<span className="text-small text-fg-tertiary">{p.supplierNote}</span>
+					)}
 				</span>
 			),
 		},
@@ -130,7 +143,10 @@ export function partColumns(onEdit: (part: PartRow) => void): ColumnDef<PartRow>
 				</span>
 			),
 		},
-		{
+	];
+
+	if (canViewPrices) {
+		cols.push({
 			key: "cost",
 			header: "Unit cost",
 			className: "text-end",
@@ -142,8 +158,11 @@ export function partColumns(onEdit: (part: PartRow) => void): ColumnDef<PartRow>
 					</span>
 				</span>
 			),
-		},
-		{
+		});
+	}
+
+	if (canEdit) {
+		cols.push({
 			key: "actions",
 			header: <span className="sr-only">Actions</span>,
 			className: "w-14 text-end",
@@ -156,17 +175,25 @@ export function partColumns(onEdit: (part: PartRow) => void): ColumnDef<PartRow>
 					<Pencil aria-hidden="true" />
 				</IconButton>
 			),
-		},
-	];
+		});
+	}
+
+	return cols;
 }
 
 export default function InventoryTable({
 	data,
 	today,
+	canViewPrices,
+	canEdit,
+	onAdd,
 	onEdit,
 }: {
 	data: PartRow[];
 	today: string;
+	canViewPrices: boolean;
+	canEdit: boolean;
+	onAdd: () => void;
 	onEdit: (part: PartRow) => void;
 }) {
 	const { rows, pagination } = useTableRows({
@@ -179,7 +206,9 @@ export default function InventoryTable({
 		],
 		sortOptions: [
 			{ value: "available", field: "available", type: "number", direction: "asc" },
-			{ value: "cost", field: "unitCost", type: "number", direction: "desc" },
+			...(canViewPrices
+				? [{ value: "cost", field: "unitCost" as const, type: "number" as const, direction: "desc" as const }]
+				: []),
 		],
 		rowsPerPage: 10,
 	});
@@ -190,7 +219,9 @@ export default function InventoryTable({
 		{ header: "Category", value: (p) => p.category },
 		{ header: "Spec", value: (p) => p.spec, skipInPdf: true },
 		{ header: "Unit", value: (p) => p.unit },
-		{ header: "Unit cost (₦)", value: (p) => p.unitCost, kind: "number" },
+		...(canViewPrices
+			? [{ header: "Unit cost (₦)", value: (p: PartRow) => p.unitCost, kind: "number" as const }]
+			: []),
 		{ header: "In stock", value: (p) => p.inStock, kind: "number" },
 		{ header: "Reserved", value: (p) => p.reserved, kind: "number" },
 		{ header: "Available", value: (p) => p.available, kind: "number" },
@@ -204,7 +235,11 @@ export default function InventoryTable({
 			filename: `inventory-${today}`,
 			title: "Inventory & parts",
 		});
-		toast.success(`Exported ${data.length} parts with stock and unit costs.`);
+		toast.success(
+			canViewPrices
+				? `Exported ${data.length} parts with stock and unit costs.`
+				: `Exported ${data.length} parts with stock quantities.`,
+		);
 	};
 
 	const count = (flag: string) => data.filter((p) => p.flags.includes(flag)).length;
@@ -212,10 +247,32 @@ export default function InventoryTable({
 	return (
 		<DataTable
 			tableId={INVENTORY_TABLE_ID}
-			columns={partColumns(onEdit)}
+			columns={partColumns({ canViewPrices, canEdit, onEdit })}
 			rows={rows}
 			pagination={pagination}
-			emptyMessage="No parts match. Try a different name or SKU, or clear the filters."
+			emptyState={
+				data.length === 0 ? (
+					<TableState
+						kind="empty"
+						title="No parts in inventory yet"
+						description="Add timber, upholstery, hardware, and finishing materials so they can be used in furniture types, quotes, and purchase orders."
+						action={
+							canEdit ? (
+								<Button variant="primary" onClick={onAdd}>
+									<Plus aria-hidden="true" />
+									Add part
+								</Button>
+							) : undefined
+						}
+					/>
+				) : (
+					<TableState
+						kind="filtered"
+						title="No matching parts"
+						description="Try a different part name, SKU, or spec, or clear the filters."
+					/>
+				)
+			}
 			toolbar={
 				<TableToolbar
 					search={{ placeholder: "Part name or SKU" }}
@@ -242,7 +299,9 @@ export default function InventoryTable({
 						placeholder: "Name, A to Z",
 						items: [
 							{ label: "Available, lowest first", value: "available" },
-							{ label: "Unit cost, highest first", value: "cost" },
+							...(canViewPrices
+								? [{ label: "Unit cost, highest first", value: "cost" }]
+								: []),
 						],
 					}}
 					actions={<ExportMenu onExport={exportParts} disabled={data.length === 0} />}

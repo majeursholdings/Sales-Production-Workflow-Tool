@@ -3,12 +3,16 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CircleAlert, Plus } from "lucide-react";
+import { ArchiveRestore, CircleAlert, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { savePartAction, setPartArchivedAction } from "@/app/(dashboard)/inventory/actions";
+import { createPurchaseOrdersAction } from "@/app/(dashboard)/purchase-orders/actions";
 import { Button, LinkButton } from "@/components/common/buttons";
+import { Card } from "@/components/common/card";
 import { ConfirmDialog } from "@/components/common/modal";
 import PageTitle from "@/components/layout/pageTitle";
 import {
+	costLabel,
 	qtyLabel,
 	shortfallSentence,
 	shortfallsOf,
@@ -18,8 +22,6 @@ import {
 	type Part,
 	type Shortfall,
 } from "@/lib/inventory";
-import { createPurchaseOrdersAction } from "@/app/(dashboard)/purchase-orders/actions";
-import { savePartAction, setPartArchivedAction } from "@/app/(dashboard)/inventory/actions";
 import {
 	draftsFromGroups,
 	orderInput,
@@ -30,6 +32,7 @@ import { plural, type SupplierCatalog } from "@/lib/suppliers";
 import InventoryTable, { INVENTORY_TABLE_ID, toPartRows } from "./inventoryTable";
 import InventoryTableSkeleton from "./inventoryTableSkeleton";
 import PartDrawer from "./partDrawer";
+import PriceListImportDrawer from "./priceListImportDrawer";
 import RaiseOrdersDrawer from "./raiseOrdersDrawer";
 
 export const inventoryTitle = {
@@ -38,16 +41,23 @@ export const inventoryTitle = {
 		"Stock and unit costs that feed every quote. Procurement updates materials; Accounting reviews cost changes.",
 };
 
-type Drawer = { kind: "add" } | { kind: "edit"; sku: string } | { kind: "raise" } | null;
+type Drawer =
+	| { kind: "add" }
+	| { kind: "edit"; sku: string }
+	| { kind: "raise" }
+	| { kind: "import" }
+	| null;
 
 /** "2 parts are short for confirmed orders. JC-… (<client>) needs a walnut slab and …" */
 function ShortfallCallout({
 	parts,
 	shortfalls,
+	canCreatePO,
 	onRaise,
 }: {
 	parts: Part[];
 	shortfalls: Shortfall[];
+	canCreatePO: boolean;
 	onRaise: () => void;
 }) {
 	const skus = new Set(shortfalls.map((s) => s.sku));
@@ -80,9 +90,11 @@ function ShortfallCallout({
 			>
 				View shortfall list
 			</LinkButton>
-			<Button size="sm" variant="primary" onClick={onRaise}>
-				Raise purchase orders
-			</Button>
+			{canCreatePO && (
+				<Button size="sm" variant="primary" onClick={onRaise}>
+					Raise purchase orders
+				</Button>
+			)}
 		</section>
 	);
 }
@@ -90,33 +102,49 @@ function ShortfallCallout({
 /** Title actions, the shortfall callout, the parts table and its drawers: all read and change the same parts. */
 export default function InventoryPageContent({
 	inventory,
+	archivedParts,
 	orders,
 	catalog,
 	today,
 	userName,
 	approvalLimit,
+	canEdit,
+	canViewPrices,
+	canCreatePO,
 }: {
 	inventory: Inventory;
+	archivedParts: Part[];
 	orders: PurchaseOrder[];
 	catalog: SupplierCatalog;
 	today: string;
 	userName: string;
 	approvalLimit: number;
+	canEdit: boolean;
+	canViewPrices: boolean;
+	canCreatePO: boolean;
 }) {
 	const router = useRouter();
 	const [drawer, setDrawer] = useState<Drawer>(null);
 	const [archiving, setArchiving] = useState<Part | null>(null);
+	const [archivingBusy, setArchivingBusy] = useState(false);
+	const [creatingDrafts, setCreatingDrafts] = useState(false);
+	const [restoringSku, setRestoringSku] = useState<string | null>(null);
+	const [showArchived, setShowArchived] = useState(false);
 
 	const { parts } = inventory;
 	const shortfalls = shortfallsOf(inventory);
 	const rows = toPartRows(inventory, catalog, today);
 	const editing = drawer?.kind === "edit" ? parts.find((p) => p.sku === drawer.sku) : undefined;
-	const takenSkus = new Set(parts.map((p) => p.sku));
+	const archivedSkus = new Set(archivedParts.map((p) => p.sku.toUpperCase()));
+	const takenSkus = new Set([
+		...parts.map((p) => p.sku.toUpperCase()),
+		...archivedParts.map((p) => p.sku.toUpperCase()),
+	]);
 	/** Parts already on an order that hasn't fully arrived, so they aren't suggested twice. */
 	const onOrder = skusOnOrder(orders);
 
-	const save = async (part: Part) => {
-		const result = await savePartAction(part);
+	const save = async (part: Part, mode: "create" | "edit") => {
+		const result = await savePartAction({ ...part, mode });
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
@@ -134,12 +162,15 @@ export default function InventoryPageContent({
 	};
 
 	const archive = async (part: Part) => {
+		if (archivingBusy) return;
+		setArchivingBusy(true);
 		const result = await setPartArchivedAction(part.sku, true);
-		setArchiving(null);
+		setArchivingBusy(false);
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
 		}
+		setArchiving(null);
 		toast.success(`${part.name} archived.`, {
 			action: {
 				label: "Undo",
@@ -151,7 +182,21 @@ export default function InventoryPageContent({
 		});
 	};
 
+	const restore = async (part: Part) => {
+		if (restoringSku) return;
+		setRestoringSku(part.sku);
+		const result = await setPartArchivedAction(part.sku, false);
+		setRestoringSku(null);
+		if (!result.ok) {
+			toast.error(result.message);
+			return;
+		}
+		toast.success(`${part.name} (${part.sku}) restored to active inventory.`);
+	};
+
 	const createDrafts = async (groups: OrderGroup[]) => {
+		if (creatingDrafts || groups.length === 0) return;
+		setCreatingDrafts(true);
 		const drafts = draftsFromGroups(groups, {
 			inventory,
 			taken: new Set(orders.map((po) => po.number)),
@@ -159,6 +204,7 @@ export default function InventoryPageContent({
 			today,
 		});
 		const result = await createPurchaseOrdersAction(drafts.map((po) => orderInput(po)));
+		setCreatingDrafts(false);
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
@@ -173,21 +219,25 @@ export default function InventoryPageContent({
 	return (
 		<>
 			<PageTitle
-				{...inventoryTitle}
+				pageTitle={inventoryTitle.pageTitle}
+				pageDescription={
+					canViewPrices
+						? inventoryTitle.pageDescription
+						: "Live stock quantities and reservations for confirmed workshop job cards."
+				}
 				actions={
-					<>
-						<Button
-							onClick={() =>
-								toast.info("Importing a supplier price list isn't connected yet.")
-							}
-						>
-							Import price list
-						</Button>
-						<Button variant="primary" onClick={() => setDrawer({ kind: "add" })}>
-							<Plus />
-							Add part
-						</Button>
-					</>
+					canEdit ? (
+						<>
+							<Button onClick={() => setDrawer({ kind: "import" })}>
+								<Upload aria-hidden="true" />
+								Import price list
+							</Button>
+							<Button variant="primary" onClick={() => setDrawer({ kind: "add" })}>
+								<Plus aria-hidden="true" />
+								Add part
+							</Button>
+						</>
+					) : undefined
 				}
 			/>
 
@@ -195,6 +245,7 @@ export default function InventoryPageContent({
 				<ShortfallCallout
 					parts={parts}
 					shortfalls={shortfalls}
+					canCreatePO={canCreatePO}
 					onRaise={() => setDrawer({ kind: "raise" })}
 				/>
 			)}
@@ -204,11 +255,58 @@ export default function InventoryPageContent({
 				<InventoryTable
 					data={rows}
 					today={today}
+					canViewPrices={canViewPrices}
+					canEdit={canEdit}
+					onAdd={() => setDrawer({ kind: "add" })}
 					onEdit={(p) => setDrawer({ kind: "edit", sku: p.sku })}
 				/>
 			</Suspense>
 
-			{drawer?.kind === "add" && (
+			{canEdit && archivedParts.length > 0 && (
+				<Card className="gap-3">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<h2 className="text-h3">Archived parts ({archivedParts.length})</h2>
+							<p className="text-small text-fg-secondary">
+								Hidden from quotes and furniture types. Restore any part to use its
+								SKU again.
+							</p>
+						</div>
+						<Button size="sm" onClick={() => setShowArchived((s) => !s)}>
+							{showArchived ? "Hide archived" : "Show archived"}
+						</Button>
+					</div>
+					{showArchived && (
+						<ul className="divide-y divide-line border-t border-line">
+							{archivedParts.map((part) => (
+								<li
+									key={part.sku}
+									className="flex flex-wrap items-center justify-between gap-3 py-3 text-body"
+								>
+									<span className="flex flex-col">
+										<strong className="text-fg">{part.name}</strong>
+										<span className="text-small text-fg-tertiary">
+											{[part.sku, part.category, costLabel(part.unitCost)]
+												.filter(Boolean)
+												.join(" · ")}
+										</span>
+									</span>
+									<Button
+										size="sm"
+										disabled={restoringSku === part.sku}
+										onClick={() => restore(part)}
+									>
+										<ArchiveRestore aria-hidden="true" />
+										{restoringSku === part.sku ? "Restoring…" : "Restore"}
+									</Button>
+								</li>
+							))}
+						</ul>
+					)}
+				</Card>
+			)}
+
+			{canEdit && drawer?.kind === "add" && (
 				<PartDrawer
 					catalog={catalog}
 					takenSkus={takenSkus}
@@ -218,7 +316,7 @@ export default function InventoryPageContent({
 				/>
 			)}
 
-			{editing && (
+			{canEdit && editing && (
 				<PartDrawer
 					key={editing.sku}
 					part={editing}
@@ -234,9 +332,20 @@ export default function InventoryPageContent({
 				/>
 			)}
 
-			{drawer?.kind === "raise" && (
+			{canEdit && drawer?.kind === "import" && (
+				<PriceListImportDrawer
+					activeParts={parts}
+					archivedSkus={archivedSkus}
+					catalog={catalog}
+					onImported={() => setDrawer(null)}
+					onClose={() => setDrawer(null)}
+				/>
+			)}
+
+			{canCreatePO && drawer?.kind === "raise" && (
 				<RaiseOrdersDrawer
 					approvalLimit={approvalLimit}
+					busy={creatingDrafts}
 					groups={suggestOrders(inventory, catalog)
 						.map((g) => ({ ...g, lines: g.lines.filter((l) => !onOrder.has(l.sku)) }))
 						.filter((g) => g.lines.length > 0)}
@@ -249,8 +358,11 @@ export default function InventoryPageContent({
 				<ConfirmDialog
 					title={`Archive ${archiving.name}?`}
 					confirmLabel="Archive part"
+					busy={archivingBusy}
 					onConfirm={() => archive(archiving)}
-					onCancel={() => setArchiving(null)}
+					onCancel={() => {
+						if (!archivingBusy) setArchiving(null);
+					}}
 				>
 					It won&apos;t be offered when building quotes or furniture types.{" "}
 					{archiving.reserved > 0

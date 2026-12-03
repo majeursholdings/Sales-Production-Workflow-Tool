@@ -35,9 +35,21 @@ type Values = {
 	notes: string;
 };
 
-const wholeNumber = (label: string) => ({
+const parseNonNeg = (v: unknown) => {
+	const cleaned = String(v ?? "").replace(/,/g, "").trim();
+	if (!cleaned) return NaN;
+	const n = Number(cleaned);
+	return Number.isFinite(n) && n >= 0 ? n : NaN;
+};
+
+const stockNumber = (label: string) => ({
 	required: `${label} is required`,
-	validate: (v: string) => /^\d{1,6}$/.test(String(v ?? "").trim()) || "Enter a whole number",
+	validate: (v: string) => {
+		const n = parseNonNeg(v);
+		if (Number.isNaN(n)) return "Enter 0 or higher";
+		if (n > 1_000_000) return "Number looks too high";
+		return true;
+	},
 });
 
 /** The first picked image in a file field's value, if any. */
@@ -59,10 +71,10 @@ export default function PartDrawer({
 	/** The part being edited; leave out to add one. */
 	part?: Part;
 	catalog: SupplierCatalog;
-	/** SKUs already in use, so a new one is unique. */
+	/** SKUs already in use (active + archived), so a new one is unique. */
 	takenSkus: Set<string>;
 	today: string;
-	onSave: (part: Part) => void | Promise<void>;
+	onSave: (part: Part, mode: "create" | "edit") => void | Promise<void>;
 	onArchive?: () => void;
 	onClose: () => void;
 }) {
@@ -111,12 +123,15 @@ export default function PartDrawer({
 	);
 
 	const submit = async (v: Values) => {
+		if (submitting) return;
 		const sku = part?.sku ?? (v.sku.trim().toUpperCase() || suggestedSku);
 		if (!part && takenSkus.has(sku)) {
 			setError("sku", { message: `${sku} is already used by another part` });
 			return;
 		}
-		const unitCost = Number(v.cost);
+		const unitCost = parseNonNeg(v.cost);
+		const inStock = parseNonNeg(v.inStock);
+		const reorderLevel = parseNonNeg(v.reorderLevel);
 		const costChanged = !part || part.unitCost !== unitCost;
 		const file = pickedPhoto(v.photo);
 		setSubmitting(true);
@@ -130,23 +145,26 @@ export default function PartDrawer({
 				}
 				photoUrl = uploaded.urls[0];
 			}
-			await onSave({
-				id: sku,
-				sku,
-				name: v.name.trim(),
-				category: v.category,
-				unit: v.unit,
-				spec: v.spec.trim(),
-				unitCost,
-				costUpdatedOn: costChanged ? today : part.costUpdatedOn,
-				costUpdatedBy: costChanged ? "you" : part.costUpdatedBy,
-				inStock: Number(v.inStock),
-				reserved: part?.reserved ?? 0,
-				reorderLevel: Number(v.reorderLevel),
-				supplierId: v.supplierId,
-				notes: v.notes?.trim() ?? "",
-				photoUrl,
-			});
+			await onSave(
+				{
+					id: sku,
+					sku,
+					name: v.name.trim(),
+					category: v.category,
+					unit: v.unit,
+					spec: v.spec.trim(),
+					unitCost,
+					costUpdatedOn: costChanged ? today : part.costUpdatedOn,
+					costUpdatedBy: costChanged ? "you" : part.costUpdatedBy,
+					inStock,
+					reserved: part?.reserved ?? 0,
+					reorderLevel,
+					supplierId: v.supplierId,
+					notes: v.notes?.trim() ?? "",
+					photoUrl,
+				},
+				part ? "edit" : "create",
+			);
 		} finally {
 			setSubmitting(false);
 		}
@@ -174,16 +192,20 @@ export default function PartDrawer({
 					? `${part.sku} · last cost update ${part.costUpdatedOn === today ? "today" : costUpdatedLabel(part, today)} by ${part.costUpdatedBy}`
 					: "It becomes available for furniture types and quotes once saved."
 			}
-			onClose={onClose}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
 			footer={
 				<>
 					{onArchive && (
-						<Button variant="danger" size="sm" onClick={onArchive}>
+						<Button variant="danger" size="sm" disabled={submitting} onClick={onArchive}>
 							Archive part
 						</Button>
 					)}
 					<span className="flex-1" />
-					<Button onClick={onClose}>Cancel</Button>
+					<Button onClick={onClose} disabled={submitting}>
+						Cancel
+					</Button>
 					<Button
 						type="submit"
 						form={formId}
@@ -254,7 +276,7 @@ export default function PartDrawer({
 									validate: (v: string) =>
 										!v?.trim() ||
 										/^[A-Za-z0-9-]{3,20}$/.test(v.trim()) ||
-										"Letters, numbers and dashes only",
+										"Letters, numbers and dashes only (3–20 chars)",
 								},
 							})}
 					{field({
@@ -283,7 +305,10 @@ export default function PartDrawer({
 							? "Used for new quotes only."
 							: "Accounting is notified of new costs.",
 						validation: {
-							validate: (v: string) => Number(v) > 0 || "Enter a cost above ₦0",
+							validate: (v: string) => {
+								const n = parseNonNeg(v);
+								return (!Number.isNaN(n) && n > 0) || "Enter a cost above ₦0";
+							},
 						},
 					})}
 					<div className="flex flex-col gap-1">
@@ -291,7 +316,10 @@ export default function PartDrawer({
 							name: "supplierId",
 							type: "select",
 							label: part ? "Supplier" : "Main supplier",
-							placeholder: "Pick a supplier",
+							placeholder:
+								catalog.suppliers.length === 0
+									? "No active suppliers yet"
+									: "Pick a supplier",
 							options: catalog.suppliers.map((s) => ({
 								label: s.business,
 								value: s.id,
@@ -310,18 +338,21 @@ export default function PartDrawer({
 						name: "inStock",
 						type: "text",
 						label: part ? "In stock" : "In stock now",
-						inputMode: "numeric",
+						inputMode: "decimal",
 						description: part
 							? `${qtyLabel(part.reserved, part.unit)} reserved for confirmed orders.`
 							: undefined,
 						validation: {
-							...wholeNumber("In stock"),
-							validate: (v: string) =>
-								!/^\d{1,6}$/.test(String(v ?? "").trim())
-									? "Enter a whole number"
-									: !part || Number(v) >= part.reserved
-										? true
-										: `Can't be less than the ${part.reserved} reserved`,
+							required: "In stock is required",
+							validate: (v: string) => {
+								const n = parseNonNeg(v);
+								if (Number.isNaN(n)) return "Enter 0 or higher";
+								if (n > 1_000_000) return "Number looks too high";
+								if (part && n < part.reserved) {
+									return `Can't be less than the ${part.reserved} reserved`;
+								}
+								return true;
+							},
 						},
 					})}
 					{field({
@@ -329,9 +360,9 @@ export default function PartDrawer({
 						type: "text",
 						label: "Reorder level",
 						placeholder: "e.g. 20",
-						inputMode: "numeric",
+						inputMode: "decimal",
 						description: "Flagged Low when available stock falls below this.",
-						validation: wholeNumber("Reorder level"),
+						validation: stockNumber("Reorder level"),
 					})}
 				</div>
 

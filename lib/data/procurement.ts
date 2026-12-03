@@ -148,6 +148,18 @@ export async function getInventory(): Promise<Inventory> {
 	return { parts, demand };
 }
 
+/** Archived inventory parts so procurement can view and restore them without SKU collisions. */
+export async function getArchivedParts(): Promise<Part[]> {
+	const supabase = await createClient();
+	const { data, error } = await supabase
+		.from("parts")
+		.select(PART_COLUMNS)
+		.eq("is_archived", true)
+		.order("name", { ascending: true });
+	if (error) throw new Error(`Failed to load archived parts: ${error.message}`);
+	return ((data ?? []) as PartRow[]).map(toPart);
+}
+
 const lineTotal = (po: PurchaseOrder) =>
 	po.lines.reduce((sum, l) => sum + l.ordered * l.unitCost, 0);
 
