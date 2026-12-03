@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useRef, useState, useTransition } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -66,11 +66,7 @@ export default function NewFurnitureTypeForm({
 	const [addingCategory, setAddingCategory] = useState(false);
 	const [saving, startSaving] = useTransition();
 
-	useEffect(() => {
-		photosRef.current = photos;
-	}, [photos]);
-
-	useEffect(
+	const revokeOnUnmount = useCallback(
 		() => () => {
 			for (const item of photosRef.current) URL.revokeObjectURL(item.previewUrl);
 		},
@@ -101,12 +97,22 @@ export default function NewFurnitureTypeForm({
 				`Kept the first ${remaining} photo${remaining === 1 ? "" : "s"} (max ${MAX_PHOTOS_PER_UPLOAD}).`,
 			);
 		}
-		if (added.length > 0) setPhotos((list) => [...list, ...added]);
+		if (added.length > 0) {
+			setPhotos((list) => {
+				const next = [...list, ...added];
+				photosRef.current = next;
+				return next;
+			});
+		}
 	};
 
 	const removePhoto = (previewUrl: string) => {
 		URL.revokeObjectURL(previewUrl);
-		setPhotos((list) => list.filter((p) => p.previewUrl !== previewUrl));
+		setPhotos((list) => {
+			const next = list.filter((p) => p.previewUrl !== previewUrl);
+			photosRef.current = next;
+			return next;
+		});
 	};
 
 	const form = useForm<Values>({
@@ -184,20 +190,24 @@ export default function NewFurnitureTypeForm({
 					toast.error(result.message);
 					return;
 				}
+				for (const item of photosRef.current) URL.revokeObjectURL(item.previewUrl);
+				photosRef.current = [];
+				setPhotos([]);
 				toast.success(
 					status === "draft"
 						? `${name} saved as a draft. Only template editors can see it.`
 						: `${name} is published. Customer care and sales can add it to quotes now.`,
 				);
-				router.push("/furniture-types");
+				router.push(`/furniture-types?type=${encodeURIComponent(result.data.id)}`);
 			});
-		});
+		})();
 
 	const hasName = (useWatch({ control: form.control, name: "name" }) ?? "").trim().length > 0;
 
 	return (
 		<PageWrapper>
-			<PageTitle
+			<div ref={revokeOnUnmount} className="contents">
+				<PageTitle
 				breadcrumbs={[
 					{ label: "Furniture types", href: "/furniture-types" },
 					{ label: "New furniture type" },
@@ -206,7 +216,7 @@ export default function NewFurnitureTypeForm({
 				pageDescription="A template: its parts and quantities fill in when someone adds it to a quote. Customer care and sales can quote it once it's published."
 				actions={
 					<>
-						<Button disabled={saving || !category} onClick={submit("draft")}>
+						<Button disabled={saving || !category} onClick={() => submit("draft")}>
 							Save draft
 						</Button>
 						<Button
@@ -219,7 +229,7 @@ export default function NewFurnitureTypeForm({
 										? "Give the type a name to publish"
 										: undefined
 							}
-							onClick={submit("published")}
+							onClick={() => submit("published")}
 						>
 							{saving ? "Saving…" : "Publish type"}
 						</Button>
@@ -623,6 +633,7 @@ export default function NewFurnitureTypeForm({
 					}}
 				/>
 			)}
+			</div>
 		</PageWrapper>
 	);
 }

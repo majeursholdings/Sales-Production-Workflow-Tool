@@ -18,34 +18,6 @@ const percentRule = {
 		"Enter a percentage from 0 to 100.",
 };
 
-const fields: FormFieldConfig[] = [
-	{
-		name: "name",
-		type: "text",
-		label: "Category name",
-		placeholder: "e.g. Sofas",
-		validation: { required: "Give the category a name." },
-	},
-	{
-		name: "markup",
-		type: "number",
-		label: "Default markup (%)",
-		description: "Added on top of the standard cost of every piece in this category.",
-		min: 0,
-		max: 100,
-		validation: percentRule,
-	},
-	{
-		name: "ceiling",
-		type: "number",
-		label: "Markup ceiling (%)",
-		description: "The most customer care can raise the markup to on a quote.",
-		min: 0,
-		max: 100,
-		validation: percentRule,
-	},
-];
-
 /** Add a markup category (as in Pricing & margins) while creating a furniture type. */
 export default function AddCategoryDrawer({
 	onAdded,
@@ -59,6 +31,47 @@ export default function AddCategoryDrawer({
 		mode: "onTouched",
 		defaultValues: { name: "", markup: "30", ceiling: "35" },
 	});
+
+	const fields: FormFieldConfig[] = [
+		{
+			name: "name",
+			type: "text",
+			label: "Category name",
+			placeholder: "e.g. Sofas",
+			validation: {
+				validate: (v: string) =>
+					v.trim().length >= 2 || "Give the category a name (at least 2 characters).",
+			},
+		},
+		{
+			name: "markup",
+			type: "number",
+			label: "Default markup (%)",
+			description: "Added on top of the standard cost of every piece in this category.",
+			min: 0,
+			max: 100,
+			validation: percentRule,
+		},
+		{
+			name: "ceiling",
+			type: "number",
+			label: "Markup ceiling (%)",
+			description: "The most customer care can raise the markup to on a quote.",
+			min: 0,
+			max: 100,
+			validation: {
+				validate: (value: string) => {
+					const pct = percentRule.validate(value);
+					if (pct !== true) return pct;
+					const markup = Number(methods.getValues("markup"));
+					if (Number.isFinite(markup) && Number(value) < markup) {
+						return "The ceiling can't be below the default markup.";
+					}
+					return true;
+				},
+			},
+		},
+	];
 
 	const submit = (v: Values) =>
 		startSaving(async () => {
@@ -79,19 +92,24 @@ export default function AddCategoryDrawer({
 		<Drawer
 			title="New category"
 			description="Categories set the markup and ceiling for their furniture types. You can change them later in Pricing & margins."
-			onClose={onClose}
+			onClose={() => {
+				if (!saving) onClose();
+			}}
 		>
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={saving}
 				hideRequiredMarks
 				requireValidToSubmit={false}
 				onSubmit={submit}
-				renderFooter={() => (
+				renderFooter={({ isLoading }) => (
 					<div className="flex flex-wrap justify-end gap-3">
-						<Button onClick={onClose}>Cancel</Button>
-						<Button type="submit" variant="primary" disabled={saving}>
-							{saving ? "Adding…" : "Add category"}
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
+						<Button type="submit" variant="primary" disabled={isLoading}>
+							{isLoading ? "Adding…" : "Add category"}
 						</Button>
 					</div>
 				)}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import dayjs from "dayjs";
 import { useForm, useWatch } from "react-hook-form";
 import type { JobCardDetails } from "@/app/(dashboard)/work-orders/actions";
@@ -40,6 +41,7 @@ export default function EditJobCardDrawer({
 	onSave: (details: JobCardDetails) => void | Promise<void>;
 	onClose: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
 	const methods = useForm<Values>({
 		mode: "onTouched",
 		defaultValues: addressValues(ADDRESS, card.addressParts, card.address),
@@ -91,26 +93,40 @@ export default function EditJobCardDrawer({
 	];
 
 	return (
-		<Drawer title="Edit job card" description={`${card.id} · ${card.client}`} onClose={onClose}>
+		<Drawer
+			title="Edit job card"
+			description={`${card.id} · ${card.client}`}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
+		>
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				rowPairs={addressRowPairs(ADDRESS, country)}
 				hideRequiredMarks
 				requireValidToSubmit={false}
-				onSubmit={(v) =>
-					onSave({
-						due: isoDay(v.due),
-						addressParts: addressFromValues(ADDRESS, v),
-						note: v.note?.trim() ?? "",
-						bookedFor: v.booked && v.bookedFor ? isoDay(v.bookedFor) : null,
-					})
-				}
+				onSubmit={async (v) => {
+					setSubmitting(true);
+					try {
+						await onSave({
+							due: isoDay(v.due),
+							addressParts: addressFromValues(ADDRESS, v),
+							note: v.note?.trim() ?? "",
+							bookedFor: v.booked && v.bookedFor ? isoDay(v.bookedFor) : null,
+						});
+					} finally {
+						setSubmitting(false);
+					}
+				}}
 				renderFooter={({ isLoading }) => (
 					<div className="flex flex-wrap items-center justify-end gap-3">
-						<Button onClick={onClose}>Cancel</Button>
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
 						<Button type="submit" variant="primary" disabled={isLoading}>
-							Save changes
+							{isLoading ? "Saving…" : "Save changes"}
 						</Button>
 					</div>
 				)}

@@ -463,6 +463,11 @@ export default function CustomDesignFlow({
 					>
 						Start another
 					</Button>
+					<LinkButton
+						href={`/cost-requests?request=${encodeURIComponent(phase.requestId)}`}
+					>
+						View request {phase.requestId}
+					</LinkButton>
 					<LinkButton variant="primary" href={backHref}>
 						{backLabel}
 					</LinkButton>

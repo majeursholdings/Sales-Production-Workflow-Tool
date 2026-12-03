@@ -87,6 +87,7 @@ export default function NewPurchaseOrderContent({
 	today,
 	userName,
 	initialSupplierId,
+	initialJobCard,
 	approvalLimit,
 	addresses,
 }: {
@@ -98,6 +99,8 @@ export default function NewPurchaseOrderContent({
 	userName: string;
 	/** From ?supplier=, e.g. when started from a supplier's page. */
 	initialSupplierId?: string;
+	/** From ?jobCard=, e.g. when started from a job card with short parts. */
+	initialJobCard?: string;
 	approvalLimit: number;
 	/** Settings → Company details. */
 	addresses: CompanyAddress[];
@@ -130,14 +133,23 @@ export default function NewPurchaseOrderContent({
 	};
 	const jobFor = (skus: string[]) => shortfalls.find((s) => skus.includes(s.sku))?.jobCard ?? "";
 
-	const [firstSupplier] = useState(
-		() =>
-			(initialSupplierId && supplierOf(initialSupplierId)
-				? initialSupplierId
-				: suggested.find((g) => defaultsFor(g.supplierId).length > 0)?.supplierId) ??
+	const [firstSupplier] = useState(() => {
+		if (initialSupplierId && supplierOf(initialSupplierId)) return initialSupplierId;
+		if (initialJobCard) {
+			const jobShortSkus = new Set(
+				shortfalls.filter((s) => s.jobCard === initialJobCard).map((s) => s.sku),
+			);
+			const forJob = suggested.find((g) =>
+				defaultsFor(g.supplierId).some((l) => jobShortSkus.has(l.sku)),
+			)?.supplierId;
+			if (forJob) return forJob;
+		}
+		return (
+			suggested.find((g) => defaultsFor(g.supplierId).length > 0)?.supplierId ??
 			catalog.suppliers[0]?.id ??
-			"",
-	);
+			""
+		);
+	});
 	/** Which parts are on the order, per supplier: edits survive switching back and forth. */
 	const [skus, setSkus] = useState<Record<string, string[]>>(() =>
 		firstSupplier ? { [firstSupplier]: defaultsFor(firstSupplier).map((l) => l.sku) } : {},
@@ -162,7 +174,10 @@ export default function NewPurchaseOrderContent({
 				addWorkingDays(today, firstSupplier ? leadFor(firstSupplier, firstSkus) : 5),
 			).toISOString(),
 			deliverTo: deliverTo[0],
-			job: jobFor(firstSkus),
+			job:
+				initialJobCard && jobMap.has(initialJobCard)
+					? initialJobCard
+					: jobFor(firstSkus),
 			terms: PAYMENT_TERMS[0],
 			note: "",
 			viaWhatsapp: Boolean(supplierOf(firstSupplier)?.phone),

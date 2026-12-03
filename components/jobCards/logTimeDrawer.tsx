@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import dayjs from "dayjs";
 import { Button } from "@/components/common/buttons";
@@ -17,6 +18,10 @@ import {
 } from "@/lib/jobCards";
 import type { MachineOption } from "@/lib/machines";
 
+/** Keyed by machine ID so removing another machine from the picker never shifts hours. */
+const machineHoursKey = (id: string) =>
+	`mh_${encodeURIComponent(id).replace(/\./g, "%2E")}` as `mh_${string}`;
+
 type Values = {
 	step: string;
 	who: string;
@@ -27,7 +32,7 @@ type Values = {
 	redoNote: string;
 	finished: boolean;
 	notes: string;
-	[machineHours: `mh_${number}`]: string;
+	[machineHours: `mh_${string}`]: string;
 };
 
 const hoursRule = (message: string) => ({
@@ -60,6 +65,7 @@ export default function LogTimeDrawer({
 	onSave: (draft: LogDraft) => void | Promise<void>;
 	onClose: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
 	const methods = useForm<Values>({ mode: "onTouched", defaultValues: { machines: [] } });
 	const picked = useWatch({ control: methods.control, name: "machines" }) ?? [];
 	const redo = useWatch({ control: methods.control, name: "redo" });
@@ -117,8 +123,8 @@ export default function LogTimeDrawer({
 			placeholder: "No machines",
 			options: machines.map((m) => ({ label: m.name, value: m.id })),
 		},
-		...picked.map((id, i): FormFieldConfig => ({
-			name: `mh_${i}`,
+		...picked.map((id): FormFieldConfig => ({
+			name: machineHoursKey(id),
 			type: "text",
 			label: `${machineName(id)}: hours`,
 			inputMode: "decimal",
@@ -155,34 +161,48 @@ export default function LogTimeDrawer({
 	];
 
 	return (
-		<Drawer title="Log time" description={`${card.id} · ${card.client}`} onClose={onClose}>
+		<Drawer
+			title="Log time"
+			description={`${card.id} · ${card.client}`}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
+		>
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				rowPairs={[["who", "date"]]}
 				hideRequiredMarks
 				requireValidToSubmit={false}
-				onSubmit={(v) =>
-					onSave({
-						step: Number(v.step),
-						who: v.who,
-						date: dayjs(v.date).format("YYYY-MM-DD"),
-						hours: parseHours(v.hours),
-						machines: (v.machines ?? []).map((machineId, i) => ({
-							machineId,
-							machine: machineName(machineId),
-							hours: parseHours(v[`mh_${i}`]),
-						})),
-						redoNote: v.redo ? v.redoNote.trim() : undefined,
-						notes: v.notes?.trim() || undefined,
-						finished: v.finished,
-					})
-				}
+				onSubmit={async (v) => {
+					setSubmitting(true);
+					try {
+						await onSave({
+							step: Number(v.step),
+							who: v.who,
+							date: dayjs(v.date).format("YYYY-MM-DD"),
+							hours: parseHours(v.hours),
+							machines: (v.machines ?? []).map((machineId) => ({
+								machineId,
+								machine: machineName(machineId),
+								hours: parseHours(v[machineHoursKey(machineId)]),
+							})),
+							redoNote: v.redo ? v.redoNote.trim() : undefined,
+							notes: v.notes?.trim() || undefined,
+							finished: v.finished,
+						});
+					} finally {
+						setSubmitting(false);
+					}
+				}}
 				renderFooter={({ isLoading }) => (
 					<div className="flex flex-wrap items-center justify-end gap-3">
-						<Button onClick={onClose}>Cancel</Button>
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
 						<Button type="submit" variant="primary" disabled={isLoading}>
-							Log time
+							{isLoading ? "Saving…" : "Log time"}
 						</Button>
 					</div>
 				)}

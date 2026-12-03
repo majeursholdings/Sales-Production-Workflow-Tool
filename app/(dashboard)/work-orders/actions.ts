@@ -6,6 +6,7 @@ import { z } from "zod";
 import { addressLine } from "@/lib/address";
 import { postalAddressSchema } from "@/lib/address/schema";
 import { fail, userWith, type ActionResult } from "@/lib/actionResult";
+import { getCompanyConfig } from "@/lib/data/companySettings";
 import { getJobCard, getQuotesWithoutJobCard, getWorkshopPeople } from "@/lib/data/jobCards";
 import {
 	DELIVERY_STEP,
@@ -18,8 +19,10 @@ import {
 	shortDate,
 	type JobCard,
 } from "@/lib/jobCards";
-import { getCompanyConfig } from "@/lib/data/companySettings";
+import { notifyUser } from "@/lib/notifications";
+import type { AppRole } from "@/lib/roles";
 import { isValidStorageUrl } from "@/lib/storage";
+import { createAdminClient, hasAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
 
 const NO_ACCESS = "You don't have permission to change job cards.";
@@ -38,10 +41,52 @@ const hours = z.number().positive("Hours must be more than 0").max(1000);
 function revalidateJobCards(number?: string) {
 	revalidatePath("/work-orders");
 	if (number) revalidatePath(`/work-orders/${number}`);
-	// Machine time feeds Machines; parts feed Inventory and purchase orders
+	// Machine time feeds Machines; parts feed Inventory and purchase orders; quotes & dashboard reflect status
 	revalidatePath("/machines", "layout");
 	revalidatePath("/inventory");
-	revalidatePath("/purchase-orders");
+	revalidatePath("/purchase-orders", "layout");
+	revalidatePath("/quotes", "layout");
+	revalidatePath("/");
+}
+
+async function notifyRoles(
+	roles: AppRole[],
+	payload: {
+		eventId: string;
+		title: string;
+		body: string;
+		href: string;
+		entityId: string;
+	},
+	excludeUserId: string,
+) {
+	if (!hasAdminClient() || roles.length === 0) return;
+	try {
+		const admin = createAdminClient();
+		const { data } = await admin
+			.from("profiles")
+			.select("id")
+			.in("role", roles)
+			.eq("is_active", true);
+		const recipients = (data ?? [])
+			.map((row) => row.id as string)
+			.filter((id) => id !== excludeUserId);
+		await Promise.all(
+			recipients.map((userId) =>
+				notifyUser({
+					userId,
+					eventId: payload.eventId,
+					title: payload.title,
+					body: payload.body,
+					href: payload.href,
+					entityType: "job_card",
+					entityId: payload.entityId,
+				}),
+			),
+		);
+	} catch (err) {
+		console.error("Failed to notify roles for job card event", err);
+	}
 }
 
 async function openCard(number: string): Promise<JobCard | string> {
@@ -71,13 +116,13 @@ const createSchema = z.object({
 	quoteId: z.string().uuid("Pick a quote"),
 	due: isoDate,
 	addressParts: postalAddressSchema,
-	note: z.string().trim().default(""),
+	note: z.string().trim().max(2000).default(""),
 	plannedHours: z.array(z.number().nonnegative().max(10000)).length(STEP_NAMES.length),
 	parts: z
 		.array(
 			z.object({
-				sku: z.string().min(1),
-				qty: z.number().positive("Quantities must be more than 0"),
+				sku: z.string().trim().min(1),
+				qty: z.number().positive("Quantities must be more than 0").max(1_000_000),
 			}),
 		)
 		.default([]),
@@ -98,11 +143,28 @@ export async function createJobCardAction(
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid job card.");
 	const d = parsed.data;
 
+	const uniqueSkus = [...new Set(d.parts.map((p) => p.sku))];
+	if (uniqueSkus.length !== d.parts.length) {
+		return fail("Each part can only be listed once.");
+	}
+
 	const quote = (await getQuotesWithoutJobCard()).find((q) => q.id === d.quoteId);
 	if (!quote) return fail("That quote already has a job card, or its deposit isn't paid yet.");
 	if (quote.items.length === 0) return fail("That quote has no items to build.");
 
 	const supabase = await createClient();
+	if (uniqueSkus.length) {
+		const { data: existingParts, error: partsErr } = await supabase
+			.from("parts")
+			.select("sku")
+			.in("sku", uniqueSkus)
+			.eq("is_archived", false);
+		if (partsErr) return fail(partsErr.message);
+		if ((existingParts ?? []).length !== uniqueSkus.length) {
+			return fail("One of the selected parts is archived or no longer exists in inventory.");
+		}
+	}
+
 	const { data: number, error } = await supabase.rpc("create_job_card", {
 		p_card: {
 			quote_id: quote.id,
@@ -113,6 +175,7 @@ export async function createJobCardAction(
 			icon: kindOf(quote.items[0].name),
 			due: d.due,
 			address: addressLine(d.addressParts),
+			address_parts: d.addressParts,
 			note: d.note,
 		},
 		p_items: quote.items.map((i) => ({ ...i, kind: kindOf(i.name) })),
@@ -122,29 +185,59 @@ export async function createJobCardAction(
 	});
 	if (error) return fail(error.message);
 
-	// create_job_card takes the address written out; its parts go on afterwards.
-	await supabase
-		.from("job_cards")
-		.update({ address_parts: d.addressParts })
-		.eq("number", number as string);
-
+	const jobNumber = number as string;
 	const { data: firstStep } = await supabase
 		.from("job_card_steps")
 		.select("status")
-		.eq("job_card", number)
+		.eq("job_card", jobNumber)
 		.eq("step_index", 0)
 		.maybeSingle();
+
+	const short = firstStep?.status === "blocked";
 
 	await supabase.from("audit_logs").insert({
 		actor_id: actor.id,
 		action: "job_card.created",
 		entity_type: "job_card",
-		entity_id: number as string,
-		new_values: { quote: quote.number, client: quote.client, due: d.due },
+		entity_id: jobNumber,
+		new_values: {
+			quote: quote.number,
+			client: quote.client,
+			due: d.due,
+			parts_count: d.parts.length,
+			short,
+		},
 	});
 
-	revalidateJobCards(number as string);
-	return { ok: true, data: { number: number as string, short: firstStep?.status === "blocked" } };
+	await Promise.all([
+		notifyRoles(
+			["production"],
+			{
+				eventId: "job_card_created",
+				title: `New job card ${jobNumber} started`,
+				body: `${quote.client} (${itemsSummary(quote.items)}) — due ${shortDate(d.due)}.`,
+				href: `/work-orders/${jobNumber}`,
+				entityId: jobNumber,
+			},
+			actor.id,
+		),
+		short
+			? notifyRoles(
+					["procurement", "md", "gm"],
+					{
+						eventId: "job_card_parts_short",
+						title: `${jobNumber} is waiting on short parts`,
+						body: `Cutting for ${quote.client} (${jobNumber}) is blocked until short parts are ordered and received.`,
+						href: `/work-orders/${jobNumber}`,
+						entityId: jobNumber,
+					},
+					actor.id,
+				)
+			: Promise.resolve(),
+	]);
+
+	revalidateJobCards(jobNumber);
+	return { ok: true, data: { number: jobNumber, short } };
 }
 
 // ─── Details ─────────────────────────────────────────────────────────────────
@@ -152,7 +245,7 @@ export async function createJobCardAction(
 const detailsSchema = z.object({
 	due: isoDate,
 	addressParts: postalAddressSchema,
-	note: z.string().trim().default(""),
+	note: z.string().trim().max(2000).default(""),
 	/** The day delivery is booked for, or null when it isn't booked. */
 	bookedFor: isoDate.nullable(),
 });
@@ -163,7 +256,8 @@ export async function updateJobCardAction(
 	number: string,
 	raw: JobCardDetails,
 ): Promise<ActionResult> {
-	if (!(await userWith("work_orders.edit_status"))) return fail(NO_ACCESS);
+	const actor = await userWith("work_orders.edit_status");
+	if (!actor) return fail(NO_ACCESS);
 	const parsed = detailsSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid details.");
 	const d = parsed.data;
@@ -200,6 +294,37 @@ export async function updateJobCardAction(
 		.eq("number", number);
 	if (error) return fail(error.message);
 
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "job_card.updated",
+		entity_type: "job_card",
+		entity_id: number,
+		old_values: {
+			due: card.due,
+			booked_for: card.delivery.bookedFor ?? null,
+			delivery_state: card.delivery.state,
+		},
+		new_values: {
+			due: d.due,
+			booked_for: d.bookedFor,
+			delivery_state: delivery.delivery_state ?? card.delivery.state,
+		},
+	});
+
+	if (d.bookedFor && d.bookedFor !== card.delivery.bookedFor) {
+		await notifyRoles(
+			["sales", "customer_care"],
+			{
+				eventId: "job_card_delivery_booked",
+				title: `Delivery booked for ${number}`,
+				body: `${card.client}'s order (${number}) is booked for delivery on ${shortDate(d.bookedFor)}.`,
+				href: `/work-orders/${number}`,
+				entityId: number,
+			},
+			actor.id,
+		);
+	}
+
 	revalidateJobCards(number);
 	return { ok: true };
 }
@@ -208,12 +333,12 @@ export async function updateJobCardAction(
 
 const logSchema = z.object({
 	step: stepIndex,
-	who: z.string().trim().min(1, "Say who did the work"),
+	who: z.string().trim().min(1, "Say who did the work").max(120),
 	date: isoDate,
 	hours,
 	machines: z.array(z.object({ machineId: z.string().min(1), hours })).default([]),
-	redoNote: z.string().trim().min(1).optional(),
-	notes: z.string().trim().optional(),
+	redoNote: z.string().trim().min(1).max(500).optional(),
+	notes: z.string().trim().max(2000).optional(),
 	finished: z.boolean(),
 });
 
@@ -286,15 +411,20 @@ export async function logTimeAction(number: string, raw: TimeLog): Promise<Actio
 	const statusError = await saveStatuses(supabase, card, after);
 	if (statusError) return fail(statusError);
 
-	if (d.finished) {
-		await supabase.from("audit_logs").insert({
-			actor_id: actor.id,
-			action: "job_card.step_finished",
-			entity_type: "job_card",
-			entity_id: number,
-			new_values: { step: STEP_NAMES[d.step] },
-		});
-	}
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: d.finished ? "job_card.step_finished" : "job_card.time_logged",
+		entity_type: "job_card",
+		entity_id: number,
+		new_values: {
+			step: STEP_NAMES[d.step],
+			who: d.who,
+			hours: d.hours,
+			date: d.date,
+			machines: d.machines.length,
+			finished: d.finished,
+		},
+	});
 
 	revalidateJobCards(number);
 	return { ok: true };
@@ -315,7 +445,7 @@ const redoSchema = z.object({
 		.int()
 		.min(0)
 		.max(DELIVERY_STEP - 1),
-	reason: z.string().trim().min(1, "Say what's wrong"),
+	reason: z.string().trim().min(1, "Say what's wrong").max(1000),
 	hours,
 	foundAt: z
 		.string()
@@ -323,6 +453,7 @@ const redoSchema = z.object({
 			(v) => (STEP_NAMES as readonly string[]).includes(v),
 			"Pick the step it was found at",
 		),
+	foundBy: z.string().trim().max(120).optional(),
 	date: isoDate,
 	photos: jobCardPhotos,
 });
@@ -336,12 +467,15 @@ export async function recordRedoAction(number: string, raw: RedoRecord): Promise
 	const parsed = redoSchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid redo.");
 	const d = parsed.data;
+	if (d.date > dayjs().format("YYYY-MM-DD")) return fail("Redo date cannot be in the future.");
 
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
 	const status = card.steps[d.step].status;
 	if (status === "todo" || status === "blocked")
 		return fail("Only a step that has started can be redone.");
+
+	const foundBy = d.foundBy?.trim() || actor.name;
 
 	const supabase = await createClient();
 	const { error } = await supabase.from("job_card_redos").insert({
@@ -350,13 +484,14 @@ export async function recordRedoAction(number: string, raw: RedoRecord): Promise
 		reason: d.reason,
 		hours: d.hours,
 		found_at: d.foundAt,
+		found_by: foundBy,
 		happened_on: d.date,
 		photo_urls: d.photos,
 		recorded_by: actor.id,
 	});
 	if (error) return fail(error.message);
 
-	const statusError = await saveStatuses(supabase, card, sendBack(card, d));
+	const statusError = await saveStatuses(supabase, card, sendBack(card, { ...d, foundBy }));
 	if (statusError) return fail(statusError);
 
 	await supabase.from("audit_logs").insert({
@@ -364,8 +499,26 @@ export async function recordRedoAction(number: string, raw: RedoRecord): Promise
 		action: "job_card.redo",
 		entity_type: "job_card",
 		entity_id: number,
-		new_values: { step: STEP_NAMES[d.step], reason: d.reason, hours: d.hours },
+		new_values: {
+			step: STEP_NAMES[d.step],
+			found_at: d.foundAt,
+			found_by: foundBy,
+			reason: d.reason,
+			hours: d.hours,
+		},
 	});
+
+	await notifyRoles(
+		["md", "gm", "production"],
+		{
+			eventId: "job_card_redo",
+			title: `Redo recorded on ${number}`,
+			body: `${STEP_NAMES[d.step]} for ${card.client} sent back for redo (+${d.hours} h est.): ${d.reason}`,
+			href: `/work-orders/${number}`,
+			entityId: number,
+		},
+		actor.id,
+	);
 
 	revalidateJobCards(number);
 	return { ok: true };
@@ -377,18 +530,18 @@ const deliverySchema = z.discriminatedUnion("outcome", [
 	z.object({
 		outcome: z.literal("accepted"),
 		date: isoDate,
-		by: z.string().trim().min(1),
-		notes: z.string().trim().default(""),
+		by: z.string().trim().min(1, "Say who delivered it").max(120),
+		notes: z.string().trim().max(2000).default(""),
 		photos: jobCardPhotos,
 	}),
 	z.object({
 		outcome: z.literal("rejected"),
 		date: isoDate,
-		by: z.string().trim().min(1),
-		notes: z.string().trim().default(""),
+		by: z.string().trim().min(1, "Say who delivered it").max(120),
+		notes: z.string().trim().max(2000).default(""),
 		photos: jobCardPhotos,
-		what: z.string().trim().min(1, "Say what was rejected"),
-		reason: z.string().trim().min(1),
+		what: z.string().trim().min(1, "Say what was rejected").max(300),
+		reason: z.string().trim().min(1).max(200),
 		backTo: z
 			.number()
 			.int()
@@ -409,6 +562,8 @@ export async function recordDeliveryAction(
 	const parsed = deliverySchema.safeParse(raw);
 	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid delivery.");
 	const d = parsed.data;
+	if (d.date > dayjs().format("YYYY-MM-DD"))
+		return fail("Delivery date cannot be in the future.");
 
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
@@ -423,6 +578,7 @@ export async function recordDeliveryAction(
 			reason: d.notes ? `${event.reason} ${d.notes}` : event.reason,
 			hours: event.hours,
 			found_at: event.foundAt,
+			found_by: d.by,
 			happened_on: event.date,
 			photo_urls: d.photos,
 			recorded_by: actor.id,
@@ -453,15 +609,42 @@ export async function recordDeliveryAction(
 		entity_id: number,
 		new_values:
 			d.outcome === "accepted"
-				? { date: d.date, by: d.by }
+				? { date: d.date, by: d.by, notes: d.notes || undefined }
 				: {
 						date: d.date,
 						by: d.by,
 						what: d.what,
 						reason: d.reason,
 						back_to: STEP_NAMES[d.backTo],
+						notes: d.notes || undefined,
 					},
 	});
+
+	if (d.outcome === "accepted") {
+		await notifyRoles(
+			["accounting", "sales", "customer_care", "md", "gm"],
+			{
+				eventId: "job_card_delivered",
+				title: `Job card ${number} delivered`,
+				body: `${card.client}'s order (${number}) was accepted on ${shortDate(d.date)} (delivered by ${d.by}).`,
+				href: `/work-orders/${number}`,
+				entityId: number,
+			},
+			actor.id,
+		);
+	} else {
+		await notifyRoles(
+			["md", "gm", "production", "sales", "customer_care"],
+			{
+				eventId: "job_card_delivery_rejected",
+				title: `Delivery rejected on ${number}`,
+				body: `${d.what} for ${card.client} was rejected (${d.reason.toLowerCase()}) and sent back to ${STEP_NAMES[d.backTo].toLowerCase()}.`,
+				href: `/work-orders/${number}`,
+				entityId: number,
+			},
+			actor.id,
+		);
+	}
 
 	revalidateJobCards(number);
 	return { ok: true };
@@ -469,26 +652,126 @@ export async function recordDeliveryAction(
 
 // ─── Parts ───────────────────────────────────────────────────────────────────
 
+const addPartSchema = z.object({
+	sku: z.string().trim().min(1, "Pick a part"),
+	qty: z.number().positive("Quantity must be more than 0").max(1_000_000),
+});
+
+export type AddJobCardPart = z.input<typeof addPartSchema>;
+
+/** Adds a part to an open job card's picking list and reserves whatever is free in stock. */
+export async function addJobCardPartAction(
+	number: string,
+	raw: AddJobCardPart,
+): Promise<ActionResult<{ short: boolean }>> {
+	const actor = await userWith("work_orders.edit_status");
+	if (!actor) return fail(NO_ACCESS);
+	const parsed = addPartSchema.safeParse(raw);
+	if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid part.");
+	const d = parsed.data;
+
+	const card = await openCard(number);
+	if (typeof card === "string") return fail(card);
+	if (card.parts.some((p) => p.sku === d.sku)) {
+		return fail("That part is already on this job card's picking list.");
+	}
+
+	const supabase = await createClient();
+	const { data: part, error: partErr } = await supabase
+		.from("parts")
+		.select("sku, name")
+		.eq("sku", d.sku)
+		.eq("is_archived", false)
+		.maybeSingle();
+	if (partErr) return fail(partErr.message);
+	if (!part) return fail("That part is archived or no longer exists in inventory.");
+
+	const { error: insertErr } = await supabase.from("job_card_parts").insert({
+		job_card: number,
+		sku: d.sku,
+		qty: d.qty,
+		reserved: 0,
+		picked: false,
+	});
+	if (insertErr) return fail(insertErr.message);
+
+	const { data: shortData, error: reserveErr } = await supabase.rpc("reserve_job_card_parts", {
+		p_number: number,
+	});
+	if (reserveErr) return fail(reserveErr.message);
+
+	const short = Boolean(shortData);
+
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "job_card.part_added",
+		entity_type: "job_card",
+		entity_id: number,
+		new_values: { sku: d.sku, name: part.name, qty: d.qty, short },
+	});
+
+	if (short) {
+		await notifyRoles(
+			["procurement"],
+			{
+				eventId: "job_card_parts_short",
+				title: `Short part added on ${number}`,
+				body: `${part.name} (${d.qty}) was added to ${card.client}'s job card (${number}) and needs ordering.`,
+				href: `/work-orders/${number}`,
+				entityId: number,
+			},
+			actor.id,
+		);
+	}
+
+	revalidateJobCards(number);
+	return { ok: true, data: { short } };
+}
+
 /** Holds whatever is now free in stock for the card's short parts. */
 export async function reservePartsAction(
 	number: string,
 ): Promise<ActionResult<{ short: boolean }>> {
-	if (!(await userWith("work_orders.edit_status"))) return fail(NO_ACCESS);
+	const actor = await userWith("work_orders.edit_status");
+	if (!actor) return fail(NO_ACCESS);
+	const card = await openCard(number);
+	if (typeof card === "string") return fail(card);
 	const supabase = await createClient();
 	const { data, error } = await supabase.rpc("reserve_job_card_parts", { p_number: number });
 	if (error) return fail(error.message);
+
+	const short = Boolean(data);
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "job_card.parts_reserved",
+		entity_type: "job_card",
+		entity_id: number,
+		new_values: { short },
+	});
+
 	revalidateJobCards(number);
-	return { ok: true, data: { short: Boolean(data) } };
+	return { ok: true, data: { short } };
 }
 
 /** Takes a reserved part out of stock: it's been picked for the workshop. */
 export async function pickPartAction(number: string, sku: string): Promise<ActionResult> {
-	if (!(await userWith("work_orders.edit_status"))) return fail(NO_ACCESS);
+	const actor = await userWith("work_orders.edit_status");
+	if (!actor) return fail(NO_ACCESS);
+	if (!sku.trim()) return fail("Invalid part SKU.");
 	const card = await openCard(number);
 	if (typeof card === "string") return fail(card);
 	const supabase = await createClient();
 	const { error } = await supabase.rpc("pick_job_card_part", { p_number: number, p_sku: sku });
 	if (error) return fail(error.message);
+
+	await supabase.from("audit_logs").insert({
+		actor_id: actor.id,
+		action: "job_card.part_picked",
+		entity_type: "job_card",
+		entity_id: number,
+		new_values: { sku },
+	});
+
 	revalidateJobCards(number);
 	return { ok: true };
 }

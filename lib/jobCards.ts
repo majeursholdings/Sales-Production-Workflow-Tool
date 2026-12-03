@@ -60,6 +60,8 @@ export type TimeEntry = {
 	machines: MachineUse[];
 	/** Set when the work was a redo: why it was redone. */
 	redoNote?: string;
+	/** Optional handoff note for the next person. */
+	notes?: string;
 };
 
 /** Something found wrong: in the workshop, or by the client at delivery. */
@@ -70,8 +72,18 @@ export type RedoEvent = {
 	hours: number;
 	/** Which step it was found at. "Delivery" means the client rejected it. */
 	foundAt: string;
+	/** Person who spotted the issue (for workshop redos). */
+	foundBy?: string;
 	date: string;
 	photos: string[];
+};
+
+/** A purchase order raised for this job card's short parts. */
+export type LinkedPurchaseOrder = {
+	number: string;
+	supplier: string;
+	status: "draft" | "approval" | "sent" | "part" | "received";
+	expected: string | null;
 };
 
 export type JobStep = {
@@ -371,6 +383,7 @@ export function logTime(card: JobCard, draft: LogDraft): JobCard {
 		hours: draft.hours,
 		machines: draft.machines,
 		redoNote: draft.redoNote,
+		notes: draft.notes,
 	};
 	return withStep(card, draft.step, (s) => ({
 		...s,
@@ -392,6 +405,7 @@ export function sendBack(
 		reason: string;
 		hours: number;
 		foundAt: string;
+		foundBy?: string;
 		date: string;
 		photos?: string[];
 	},
@@ -401,6 +415,7 @@ export function sendBack(
 		reason: draft.reason,
 		hours: draft.hours,
 		foundAt: draft.foundAt,
+		foundBy: draft.foundBy,
 		date: draft.date,
 		photos: draft.photos ?? [],
 	};

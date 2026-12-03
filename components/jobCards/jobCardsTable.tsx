@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dayjs from "dayjs";
 import { Eye } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -173,7 +174,7 @@ export default function JobCardsTable({
 		{ header: "Step", value: (j) => j.step.label },
 		{ header: "Hours logged", value: (j) => j.hours },
 		{ header: "Hours planned", value: (j) => j.planned },
-		{ header: "Due", value: (j) => j.due, kind: "date" },
+		{ header: "Due", value: (j) => dayjs(j.due).toDate(), kind: "date" },
 	];
 
 	const exportJobCards = async (format: ExportFormat) => {
@@ -203,7 +204,13 @@ export default function JobCardsTable({
 								: "Job cards show up here once a quote's deposit is paid and production starts it."
 						}
 					/>
-				) : undefined
+				) : (
+					<TableState
+						kind="filtered"
+						title="No matching job cards"
+						description="Try a different client, item, job card number, or status filter."
+					/>
+				)
 			}
 			toolbar={
 				<TableToolbar

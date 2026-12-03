@@ -12,6 +12,8 @@ type Values = { pick: string; name: string; type: ExtraCost["type"]; amount: str
 
 const CUSTOM = "__custom";
 
+const parseAmount = (value: string) => Number(String(value ?? "").replace(/,/g, "").trim());
+
 /** Add a cost to each piece, such as wrapping, crating or installation. */
 export default function AddOtherCostDrawer({
 	typeName,
@@ -27,7 +29,8 @@ export default function AddOtherCostDrawer({
 	onAdd: (cost: ExtraCost) => void;
 	onClose: () => void;
 }) {
-	const options = allOptions.filter((o) => !existing.some((e) => e.name === o.name));
+	const existingNames = new Set(existing.map((e) => e.name.trim().toLowerCase()));
+	const options = allOptions.filter((o) => !existingNames.has(o.name.trim().toLowerCase()));
 	const first = options[0];
 
 	const methods = useForm<Values>({
@@ -59,6 +62,19 @@ export default function AddOtherCostDrawer({
 				})),
 				{ value: CUSTOM, label: "Another cost" },
 			],
+			onValueChange: (nextId) => {
+				const chosen = options.find((o) => o.id === nextId);
+				if (chosen) {
+					methods.setValue("type", chosen.type);
+					methods.setValue("amount", chosen.amount ? String(chosen.amount) : "", {
+						shouldValidate: false,
+					});
+				} else {
+					methods.setValue("name", "");
+					methods.setValue("type", "Direct");
+					methods.setValue("amount", "", { shouldValidate: false });
+				}
+			},
 		},
 		...(custom
 			? [
@@ -68,8 +84,14 @@ export default function AddOtherCostDrawer({
 						label: "Name",
 						placeholder: "e.g. Glass top",
 						validation: {
-							validate: (value: string) =>
-								value.trim().length > 0 || "Give the cost a name.",
+							validate: (value: string) => {
+								const trimmed = value.trim();
+								if (!trimmed) return "Give the cost a name.";
+								if (existingNames.has(trimmed.toLowerCase())) {
+									return "That cost is already on this furniture type.";
+								}
+								return true;
+							},
 						},
 					} satisfies FormFieldConfig,
 				]
@@ -80,8 +102,10 @@ export default function AddOtherCostDrawer({
 			label: "Amount per piece",
 			placeholder: "0",
 			validation: {
-				validate: (value: string) =>
-					Number(value) > 0 || "Enter an amount greater than ₦0.",
+				validate: (value: string) => {
+					const n = parseAmount(value);
+					return (Number.isFinite(n) && n > 0) || "Enter an amount greater than ₦0.";
+				},
 			},
 		},
 		{
@@ -109,11 +133,11 @@ export default function AddOtherCostDrawer({
 				requireValidToSubmit={false}
 				onSubmit={(v) => {
 					const name = custom ? v.name.trim() : (picked?.name ?? "");
-					if (existing.some((e) => e.name === name)) return;
+					if (!name || existingNames.has(name.toLowerCase())) return;
 					onAdd({
 						name,
 						type: v.type,
-						amount: Number(v.amount),
+						amount: parseAmount(v.amount),
 						costItemId: custom ? null : (picked?.id ?? null),
 					});
 				}}

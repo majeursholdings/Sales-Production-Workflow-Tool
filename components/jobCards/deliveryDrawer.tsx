@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import dayjs from "dayjs";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -43,6 +44,7 @@ export default function DeliveryDrawer({
 	onSave: (draft: DeliveryDraft) => void | Promise<void>;
 	onClose: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
 	const methods = useForm<Values>({ mode: "onTouched" });
 	const rejected = useWatch({ control: methods.control, name: "outcome" }) === "rejected";
 
@@ -136,35 +138,49 @@ export default function DeliveryDrawer({
 		<Drawer
 			title="Record delivery"
 			description={`${card.id} · ${card.address}`}
-			onClose={onClose}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
 		>
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				rowPairs={[["date", "by"]]}
 				hideRequiredMarks
 				requireValidToSubmit={false}
 				onSubmit={async (v) => {
-					const uploaded = await resolveUploadedPhotos("job-cards", v.photos);
-					if (!uploaded.ok) {
-						toast.error(uploaded.message);
-						return;
+					setSubmitting(true);
+					try {
+						const uploaded = await resolveUploadedPhotos("job-cards", v.photos);
+						if (!uploaded.ok) {
+							toast.error(uploaded.message);
+							return;
+						}
+						await onSave({
+							outcome: v.outcome,
+							date: dayjs(v.date).format("YYYY-MM-DD"),
+							by: v.by.trim(),
+							notes: v.notes?.trim() ?? "",
+							photos: uploaded.urls,
+							...(v.outcome === "rejected"
+								? {
+										what: v.what.trim(),
+										reason: v.reason,
+										backTo: Number(v.backTo),
+									}
+								: {}),
+						});
+					} finally {
+						setSubmitting(false);
 					}
-					await onSave({
-						outcome: v.outcome,
-						date: dayjs(v.date).format("YYYY-MM-DD"),
-						by: v.by.trim(),
-						notes: v.notes?.trim() ?? "",
-						photos: uploaded.urls,
-						...(v.outcome === "rejected"
-							? { what: v.what.trim(), reason: v.reason, backTo: Number(v.backTo) }
-							: {}),
-					});
 				}}
 				renderFooter={({ isLoading }) => (
 					<div className="flex flex-wrap items-center gap-3">
 						<span className="flex-1" />
-						<Button onClick={onClose}>Cancel</Button>
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
 						<Button type="submit" variant="primary" disabled={isLoading}>
 							{isLoading
 								? "Saving…"

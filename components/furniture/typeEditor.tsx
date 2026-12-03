@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useRef, useState, useTransition } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import Link from "next/link";
 import { ChevronDown, Plus, Trash2, X } from "lucide-react";
@@ -60,6 +60,9 @@ type Details = {
 	name: string;
 	categoryId: string;
 	description: string;
+	leadTime: string;
+	standardSize: string;
+	cratePieces: string;
 	buildNotes: string;
 };
 
@@ -109,11 +112,7 @@ export default function TypeEditor({
 	const [drawer, setDrawer] = useState<"part" | "other" | "cover" | HoursKind | null>(null);
 	const [saving, startSaving] = useTransition();
 
-	useEffect(() => {
-		pendingRef.current = pendingFiles;
-	}, [pendingFiles]);
-
-	useEffect(
+	const revokeOnUnmount = useCallback(
 		() => () => {
 			for (const url of pendingRef.current.keys()) URL.revokeObjectURL(url);
 		},
@@ -146,6 +145,7 @@ export default function TypeEditor({
 			toast.info(`Kept the first ${remaining} photo${remaining === 1 ? "" : "s"} (max ${MAX_PHOTOS_PER_UPLOAD}).`);
 		}
 		if (addedUrls.length > 0) {
+			pendingRef.current = nextPending;
 			setPendingFiles(nextPending);
 			setDraft((d) => ({ ...d, photos: [...d.photos, ...addedUrls] }));
 		}
@@ -156,6 +156,7 @@ export default function TypeEditor({
 			URL.revokeObjectURL(url);
 			const next = new Map(pendingFiles);
 			next.delete(url);
+			pendingRef.current = next;
 			setPendingFiles(next);
 		}
 		setDraft((d) => ({ ...d, photos: d.photos.filter((p) => p !== url) }));
@@ -166,6 +167,9 @@ export default function TypeEditor({
 			name: type.name,
 			categoryId: type.categoryId,
 			description: template.description,
+			leadTime: template.leadTime,
+			standardSize: template.standardSize,
+			cratePieces: String(template.cratePieces || 1),
 			buildNotes: template.buildNotes,
 		},
 	});
@@ -188,6 +192,11 @@ export default function TypeEditor({
 		setDraft((d) => ({
 			...d,
 			[key]: d[key].map((r) => (r.name === rowName ? { ...r, hours } : r)),
+		}));
+	const removeHours = (key: "labour" | "machines", rowName: string) =>
+		setDraft((d) => ({
+			...d,
+			[key]: d[key].filter((r) => r.name !== rowName),
 		}));
 
 	const save = (status: FurnitureTypeStatus) =>
@@ -220,9 +229,9 @@ export default function TypeEditor({
 					categoryId: values.categoryId,
 					description: values.description,
 					buildNotes: values.buildNotes,
-					leadTime: template.leadTime,
-					standardSize: template.standardSize,
-					cratePieces: template.cratePieces,
+					leadTime: values.leadTime,
+					standardSize: values.standardSize,
+					cratePieces: Math.max(1, Math.round(Number(values.cratePieces) || 1)),
 					status,
 					photos: finalPhotos,
 					parts: draft.parts,
@@ -235,9 +244,15 @@ export default function TypeEditor({
 					return;
 				}
 				for (const url of pendingFiles.keys()) URL.revokeObjectURL(url);
-				setPendingFiles(new Map());
+				const emptyPending = new Map<string, File>();
+				pendingRef.current = emptyPending;
+				setPendingFiles(emptyPending);
 				setDraft((d) => ({ ...d, photos: finalPhotos }));
-				form.reset(values);
+				form.reset({
+					...values,
+					name: label,
+					cratePieces: String(Math.max(1, Math.round(Number(values.cratePieces) || 1))),
+				});
 				toast.success(
 					status === "published" && type.status === "draft"
 						? `${label} is published. Sales and customer care can quote it now.`
@@ -252,7 +267,9 @@ export default function TypeEditor({
 
 	const discard = () => {
 		for (const url of pendingFiles.keys()) URL.revokeObjectURL(url);
-		setPendingFiles(new Map());
+		const emptyPending = new Map<string, File>();
+		pendingRef.current = emptyPending;
+		setPendingFiles(emptyPending);
 		setDraft(startOf(template));
 		form.reset();
 	};
@@ -272,7 +289,7 @@ export default function TypeEditor({
 	const removingPart = removing ? bySku.get(removing) : undefined;
 
 	return (
-		<div className="flex min-w-0 flex-1 basis-140 flex-col gap-4">
+		<div ref={revokeOnUnmount} className="flex min-w-0 flex-1 basis-140 flex-col gap-4">
 			<Card className="gap-4" aria-label="Furniture type details">
 				<div className="flex flex-wrap items-center gap-4">
 					<TypePhoto
@@ -371,7 +388,11 @@ export default function TypeEditor({
 				{canEditDetails ? (
 					<>
 						<div className="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
-							<Input label="Name" {...form.register("name", { required: true })} />
+							<Input
+								label="Name"
+								{...form.register("name", { required: "Give the type a name." })}
+								error={form.formState.errors.name?.message}
+							/>
 							<Select
 								label="Category"
 								hint="Sets the markup and ceiling from Pricing & margins."
@@ -385,6 +406,23 @@ export default function TypeEditor({
 							</Select>
 						</div>
 						<Input label="Description on quotes" {...form.register("description")} />
+						<div className="grid gap-4 sm:grid-cols-3">
+							<Input
+								label="Lead time"
+								placeholder="e.g. 21 working days"
+								{...form.register("leadTime")}
+							/>
+							<Input
+								label="Standard size"
+								placeholder="e.g. 240 × 95 × 78 cm"
+								{...form.register("standardSize")}
+							/>
+							<Input
+								label="Pieces per crate"
+								inputMode="numeric"
+								{...form.register("cratePieces")}
+							/>
+						</div>
 					</>
 				) : (
 					<div className="flex flex-col gap-1">
@@ -392,7 +430,18 @@ export default function TypeEditor({
 							{categoryName}
 						</span>
 						<h2 className="text-h2">{type.name}</h2>
-						<p className="text-body text-fg-secondary">{description}</p>
+						{description && <p className="text-body text-fg-secondary">{description}</p>}
+						{(template.leadTime || template.standardSize || template.cratePieces > 1) && (
+							<p className="text-small text-fg-tertiary">
+								{[
+									template.leadTime && `Lead time: ${template.leadTime}`,
+									template.standardSize && `Size: ${template.standardSize}`,
+									`${template.cratePieces} ${template.cratePieces === 1 ? "piece" : "pieces"} per crate`,
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</p>
+						)}
 					</div>
 				)}
 			</Card>
@@ -438,7 +487,42 @@ export default function TypeEditor({
 					<tbody>
 						{draft.parts.map((p) => {
 							const item = bySku.get(p.sku);
-							if (!item) return null;
+							if (!item) {
+								return (
+									<tr key={p.sku}>
+										<td>
+											<span className="flex flex-col gap-1">
+												<span className="font-bold text-fg">{p.sku}</span>
+												<Badge variant="warning" className="self-start">
+													Archived in inventory
+												</Badge>
+											</span>
+										</td>
+										<td className="text-small text-fg-tertiary">—</td>
+										<td>
+											<strong className="text-fg">{p.qty}</strong>
+										</td>
+										{showCost && (
+											<>
+												<td className="text-end text-fg-tertiary tabular">—</td>
+												<td className="text-end text-fg-tertiary tabular">—</td>
+											</>
+										)}
+										{canEditParts && (
+											<td>
+												<IconButton
+													danger
+													aria-label={`Remove ${p.sku}`}
+													title="Remove part"
+													onClick={() => setRemoving(p.sku)}
+												>
+													<Trash2 aria-hidden="true" />
+												</IconButton>
+											</td>
+										)}
+									</tr>
+								);
+							}
 							return (
 								<tr key={p.sku}>
 									<td>
@@ -547,6 +631,7 @@ export default function TypeEditor({
 					showCost={showCost}
 					canEdit={canEditParts}
 					onChange={(n, h) => setHours("labour", n, h)}
+					onRemove={(n) => removeHours("labour", n)}
 				/>
 				<HoursTable
 					heading="Machine time"
@@ -555,6 +640,7 @@ export default function TypeEditor({
 					showCost={showCost}
 					canEdit={canEditParts}
 					onChange={(n, h) => setHours("machines", n, h)}
+					onRemove={(n) => removeHours("machines", n)}
 				/>
 
 				{showCost && (
@@ -761,9 +847,9 @@ export default function TypeEditor({
 					}}
 				/>
 			)}
-			{removing && removingPart && (
+			{removing && (
 				<ConfirmDialog
-					title={`Remove ${removingPart.name}?`}
+					title={`Remove ${removingPart?.name ?? removing}?`}
 					confirmLabel="Remove part"
 					onCancel={() => setRemoving(null)}
 					onConfirm={() => {
@@ -780,8 +866,11 @@ export default function TypeEditor({
 			{deleting && (
 				<ConfirmDialog
 					title={`Delete ${type.name}?`}
-					confirmLabel="Delete type"
-					onCancel={() => setDeleting(false)}
+					confirmLabel={saving ? "Deleting…" : "Delete type"}
+					busy={saving}
+					onCancel={() => {
+						if (!saving) setDeleting(false);
+					}}
 					onConfirm={remove}
 				>
 					It comes off Furniture types and can&apos;t be added to new quotes. Quotes
@@ -799,6 +888,7 @@ function HoursTable({
 	showCost,
 	canEdit,
 	onChange,
+	onRemove,
 }: {
 	heading: string;
 	unitLabel: string;
@@ -806,6 +896,7 @@ function HoursTable({
 	showCost: boolean;
 	canEdit: boolean;
 	onChange: (name: string, hours: number) => void;
+	onRemove: (name: string) => void;
 }) {
 	return (
 		<Table className="min-w-140">
@@ -822,6 +913,11 @@ function HoursTable({
 								Cost
 							</th>
 						</>
+					)}
+					{canEdit && (
+						<th scope="col" className="w-10">
+							<span className="sr-only">Remove</span>
+						</th>
 					)}
 				</tr>
 			</thead>
@@ -858,6 +954,18 @@ function HoursTable({
 									{formatNaira(r.hours * r.rate)}
 								</td>
 							</>
+						)}
+						{canEdit && (
+							<td>
+								<IconButton
+									danger
+									aria-label={`Remove ${r.name}`}
+									title="Remove"
+									onClick={() => onRemove(r.name)}
+								>
+									<Trash2 aria-hidden="true" />
+								</IconButton>
+							</td>
 						)}
 					</tr>
 				))}

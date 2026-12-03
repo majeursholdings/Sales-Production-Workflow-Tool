@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import dayjs from "dayjs";
 import { useForm, useWatch } from "react-hook-form";
 import type { NewJobCard } from "@/app/(dashboard)/work-orders/actions";
@@ -20,13 +21,17 @@ import { STEP_NAMES, parseHours, type PartOption, type QuoteOption } from "@/lib
 
 const ADDRESS = "address";
 
+/** Dot-safe field key for a part SKU so removing another part never shifts quantities. */
+const partQtyKey = (sku: string) =>
+	`pq_${encodeURIComponent(sku).replace(/\./g, "%2E")}` as `pq_${string}`;
+
 type Values = Record<`${typeof ADDRESS}:${string}`, string> & {
 	quoteId: string;
 	due: string;
 	note: string;
 	parts: string[];
 	[stepHours: `sh_${number}`]: string;
-	[partQty: `pq_${number}`]: string;
+	[partQty: `pq_${string}`]: string;
 };
 
 const isoDay = (value: string) => dayjs(value).format("YYYY-MM-DD");
@@ -46,6 +51,8 @@ export default function NewJobCardDrawer({
 	onSave: (card: NewJobCard) => void | Promise<void>;
 	onClose: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
+
 	/** The client's address on file, as the starting delivery address. */
 	const startingAddress = (q?: QuoteOption) =>
 		addressValues(ADDRESS, q?.addressParts, q?.address);
@@ -131,8 +138,8 @@ export default function NewJobCardDrawer({
 				label: `${p.name} · ${qtyLabel(Math.max(0, p.available), p.unit)} free`,
 			})),
 		},
-		...picked.map((sku, i): FormFieldConfig => ({
-			name: `pq_${i}`,
+		...picked.map((sku): FormFieldConfig => ({
+			name: partQtyKey(sku),
 			type: "text",
 			label: `${partOf(sku)?.name ?? sku}: quantity (${partOf(sku)?.unit ?? "units"})`,
 			inputMode: "decimal",
@@ -147,7 +154,9 @@ export default function NewJobCardDrawer({
 		<Drawer
 			title="New job card"
 			description="From a quote whose deposit is paid. Items come from the quote."
-			onClose={onClose}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
 		>
 			{quote && (
 				<div className="flex flex-col gap-1 rounded-md bg-subtle px-4 py-3">
@@ -170,6 +179,7 @@ export default function NewJobCardDrawer({
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				rowPairs={[
 					...addressRowPairs(ADDRESS, country),
 					["sh_0", "sh_1"],
@@ -178,24 +188,31 @@ export default function NewJobCardDrawer({
 				]}
 				hideRequiredMarks
 				requireValidToSubmit={false}
-				onSubmit={(v) =>
-					onSave({
-						quoteId: v.quoteId,
-						due: isoDay(v.due),
-						addressParts: addressFromValues(ADDRESS, v),
-						note: v.note?.trim() ?? "",
-						plannedHours: STEP_NAMES.map((_, i) => parseHours(v[`sh_${i}`]) || 0),
-						parts: (v.parts ?? []).map((sku, i) => ({
-							sku,
-							qty: parseHours(v[`pq_${i}`]),
-						})),
-					})
-				}
+				onSubmit={async (v) => {
+					setSubmitting(true);
+					try {
+						await onSave({
+							quoteId: v.quoteId,
+							due: isoDay(v.due),
+							addressParts: addressFromValues(ADDRESS, v),
+							note: v.note?.trim() ?? "",
+							plannedHours: STEP_NAMES.map((_, i) => parseHours(v[`sh_${i}`]) || 0),
+							parts: (v.parts ?? []).map((sku) => ({
+								sku,
+								qty: parseHours(v[partQtyKey(sku)]),
+							})),
+						});
+					} finally {
+						setSubmitting(false);
+					}
+				}}
 				renderFooter={({ isLoading }) => (
 					<div className="flex flex-wrap items-center justify-end gap-3">
-						<Button onClick={onClose}>Cancel</Button>
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
 						<Button type="submit" variant="primary" disabled={isLoading}>
-							Start job card
+							{isLoading ? "Starting…" : "Start job card"}
 						</Button>
 					</div>
 				)}

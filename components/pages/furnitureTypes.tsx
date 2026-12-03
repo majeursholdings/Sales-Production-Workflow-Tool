@@ -6,6 +6,7 @@ export default function FurnitureTypesPage(props: {
 	catalog: FurnitureCatalog;
 	otherCosts: OtherCostOption[];
 	access: FurnitureAccess;
+	initialTypeId?: string;
 }) {
 	return (
 		<PageWrapper>

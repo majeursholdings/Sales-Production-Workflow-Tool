@@ -5,6 +5,7 @@ import {
 	type DeliveryState,
 	type FurnitureKind,
 	type JobCard,
+	type LinkedPurchaseOrder,
 	type MachineUse,
 	type Part,
 	type PartOption,
@@ -20,8 +21,8 @@ const JOB_CARD_COLUMNS = `number, quote_number, client_name, items_summary, icon
 	job_card_items(name, kind, spec, qty, sort_order),
 	job_card_parts(sku, qty, reserved, picked, parts(name, spec, unit)),
 	job_card_steps(step_index, status, planned_hours, job_card_step_machines(machine_id, hours, machines(name))),
-	job_card_time_entries(id, step_index, who, worked_on, hours, redo_note, created_at, job_card_time_entry_machines(machine_id, hours, machines(name))),
-	job_card_redos(id, step_index, reason, hours, found_at, happened_on, photo_urls, created_at)`;
+	job_card_time_entries(id, step_index, who, worked_on, hours, redo_note, notes, created_at, job_card_time_entry_machines(machine_id, hours, machines(name))),
+	job_card_redos(id, step_index, reason, hours, found_at, found_by, happened_on, photo_urls, created_at)`;
 
 type MachineHoursRow = {
 	machine_id: string;
@@ -72,6 +73,7 @@ type JobCardRow = {
 		worked_on: string;
 		hours: number | string;
 		redo_note: string | null;
+		notes: string | null;
 		created_at: string;
 		job_card_time_entry_machines: MachineHoursRow[];
 	}[];
@@ -81,6 +83,7 @@ type JobCardRow = {
 		reason: string;
 		hours: number | string;
 		found_at: string;
+		found_by: string | null;
 		happened_on: string;
 		photo_urls: string[] | null;
 		created_at: string;
@@ -151,6 +154,7 @@ function toJobCard(row: JobCardRow, onOrder: Set<string>): JobCard {
 					hours: Number(e.hours),
 					machines: e.job_card_time_entry_machines.map(toMachineUse),
 					redoNote: e.redo_note ?? undefined,
+					notes: e.notes?.trim() || undefined,
 				})),
 			redos: row.job_card_redos
 				.filter((r) => r.step_index === index)
@@ -160,6 +164,7 @@ function toJobCard(row: JobCardRow, onOrder: Set<string>): JobCard {
 					reason: r.reason,
 					hours: Number(r.hours),
 					foundAt: r.found_at,
+					foundBy: r.found_by?.trim() || undefined,
 					date: r.happened_on,
 					photos: r.photo_urls ?? [],
 				})),
@@ -379,5 +384,29 @@ export async function getOpenJobCardOptions(): Promise<{ number: string; client:
 	return (data ?? []).map((row) => ({
 		number: row.number as string,
 		client: row.client_name as string,
+	}));
+}
+
+/** Purchase orders raised for a job card, for its detail page. Returns [] if the viewer has no PO access. */
+export async function getJobCardPurchaseOrders(number: string): Promise<LinkedPurchaseOrder[]> {
+	const supabase = await createClient();
+	const { data, error } = await supabase
+		.from("purchase_orders")
+		.select("number, status, expected, suppliers(business)")
+		.eq("job_card", number)
+		.order("order_date", { ascending: false });
+	if (error) return [];
+	return (
+		(data ?? []) as unknown as {
+			number: string;
+			status: LinkedPurchaseOrder["status"];
+			expected: string | null;
+			suppliers: { business: string } | null;
+		}[]
+	).map((po) => ({
+		number: po.number,
+		supplier: po.suppliers?.business ?? "Supplier",
+		status: po.status,
+		expected: po.expected,
 	}));
 }

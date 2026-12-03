@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/common/buttons";
 import { Avatar } from "@/components/common/card";
@@ -26,6 +27,8 @@ export type SendBackDraft = { step: number; reason: string; hours: number };
 const initials = (name: string) =>
 	name
 		.split(" ")
+		.filter(Boolean)
+		.slice(0, 2)
 		.map((w) => w[0])
 		.join("");
 
@@ -46,6 +49,7 @@ export default function StepDrawer({
 	onClose: () => void;
 }) {
 	const [sendingBack, setSendingBack] = useState(false);
+	const [submitting, setSubmitting] = useState(false);
 	const methods = useForm<SendBackValues>({ mode: "onTouched" });
 
 	const s = card.steps[step];
@@ -53,7 +57,8 @@ export default function StepDrawer({
 	const name = STEP_NAMES[step];
 	const status = STEP_STATUS[s.status];
 	// Only work that has been started, and isn't the delivery itself, can be sent back
-	const canSendBack = canEdit && (s.status === "done" || s.status === "active") && step < 5;
+	const canSendBack =
+		canEdit && !card.closed && (s.status === "done" || s.status === "active") && step < 5;
 
 	const fields: FormFieldConfig[] = [
 		{
@@ -89,7 +94,9 @@ export default function StepDrawer({
 		<Drawer
 			title={`${step + 1}. ${name}`}
 			description={`${card.id} · ${card.client}`}
-			onClose={onClose}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
 			footer={
 				canEdit && !sendingBack ? (
 					<>
@@ -169,6 +176,11 @@ export default function StepDrawer({
 											</span>
 										</span>
 									)}
+									{e.notes && (
+										<span className="text-small text-fg-secondary">
+											{e.notes}
+										</span>
+									)}
 								</span>
 								<strong className="tabular">{fmtHours(e.hours)}</strong>
 							</li>
@@ -188,9 +200,12 @@ export default function StepDrawer({
 								key={m.machineId}
 								className="flex items-center gap-3 border-t border-line py-3 first:border-t-0"
 							>
-								<span className="min-w-0 flex-1 font-bold text-fg">
+								<Link
+									href={`/machines/${m.machineId}`}
+									className="min-w-0 flex-1 font-bold text-fg no-underline hover:underline"
+								>
 									{m.machine}
-								</span>
+								</Link>
 								<span className="text-small text-fg-tertiary">
 									{fmtHours(m.planned)} planned
 								</span>
@@ -211,22 +226,30 @@ export default function StepDrawer({
 					<MainForm<SendBackValues>
 						methods={methods}
 						fields={fields}
+						isLoading={submitting}
 						hideRequiredMarks
 						requireValidToSubmit={false}
-						onSubmit={(v) =>
-							onSendBack({
-								step,
-								reason: v.notes?.trim()
-									? `${v.reason}: ${v.notes.trim()}`
-									: v.reason,
-								hours: parseHours(v.hours),
-							})
-						}
+						onSubmit={async (v) => {
+							setSubmitting(true);
+							try {
+								await onSendBack({
+									step,
+									reason: v.notes?.trim()
+										? `${v.reason}: ${v.notes.trim()}`
+										: v.reason,
+									hours: parseHours(v.hours),
+								});
+							} finally {
+								setSubmitting(false);
+							}
+						}}
 						renderFooter={({ isLoading }) => (
 							<div className="flex flex-wrap justify-end gap-3">
-								<Button onClick={() => setSendingBack(false)}>Cancel</Button>
+								<Button onClick={() => setSendingBack(false)} disabled={isLoading}>
+									Cancel
+								</Button>
 								<Button type="submit" variant="primary" disabled={isLoading}>
-									Confirm send back
+									{isLoading ? "Sending back…" : "Confirm send back"}
 								</Button>
 							</div>
 						)}

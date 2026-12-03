@@ -9,24 +9,28 @@ import {
 	FileText,
 	MoreVertical,
 	PackageCheck,
+	PackagePlus,
 	PackageSearch,
 	Pencil,
 	Printer,
 	RotateCcw,
+	ShoppingCart,
 	Timer,
 	Truck,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+	addJobCardPartAction,
 	logTimeAction,
 	pickPartAction,
 	recordDeliveryAction,
 	recordRedoAction,
 	reservePartsAction,
 	updateJobCardAction,
+	type AddJobCardPart,
 	type JobCardDetails,
 } from "@/app/(dashboard)/work-orders/actions";
-import { Button, buttonClasses } from "@/components/common/buttons";
+import { Button, LinkButton, buttonClasses } from "@/components/common/buttons";
 import { Badge } from "@/components/common/badge";
 import { Card, CardHeader } from "@/components/common/card";
 import OverviewCards from "@/components/common/overViewCard";
@@ -48,10 +52,14 @@ import {
 	stepLabel,
 	type DeliveryDraft,
 	type JobCard,
+	type LinkedPurchaseOrder,
 	type LogDraft,
+	type PartOption,
 	type WorkshopPerson,
 } from "@/lib/jobCards";
 import type { MachineOption } from "@/lib/machines";
+import { PO_STATUS } from "@/lib/purchaseOrders";
+import AddJobCardPartDrawer from "./addJobCardPartDrawer";
 import DeliveryDrawer from "./deliveryDrawer";
 import EditJobCardDrawer from "./editJobCardDrawer";
 import FurnitureIcon from "./furnitureIcon";
@@ -66,6 +74,7 @@ type Drawer =
 	| { kind: "redo"; step: number }
 	| { kind: "delivery" }
 	| { kind: "edit" }
+	| { kind: "addPart" }
 	| null;
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -87,6 +96,8 @@ export default function JobCardDetailView({
 	today,
 	machines,
 	people,
+	partOptions,
+	linkedOrders,
 	viewer,
 }: {
 	card: JobCard;
@@ -95,10 +106,22 @@ export default function JobCardDetailView({
 	machines: MachineOption[];
 	/** The Production team, who can log time. */
 	people: WorkshopPerson[];
-	viewer: { name: string; canEdit: boolean; canOpenQuote: boolean };
+	/** Active inventory parts that can be added to this job card's picking list. */
+	partOptions: PartOption[];
+	/** Purchase orders raised for this job card. */
+	linkedOrders: LinkedPurchaseOrder[];
+	viewer: {
+		name: string;
+		canEdit: boolean;
+		canOpenQuote: boolean;
+		canViewPOs: boolean;
+		canCreatePO: boolean;
+	};
 }) {
 	const router = useRouter();
 	const [drawer, setDrawer] = useState<Drawer>(null);
+	const [reserving, setReserving] = useState(false);
+	const [pickingSku, setPickingSku] = useState<string | null>(null);
 
 	const figures = cardFigures(card);
 	const label = stepLabel(card, figures.current);
@@ -113,6 +136,13 @@ export default function JobCardDetailView({
 		.map((s, i) => ({ s, i }))
 		.filter(({ s, i }) => i < 5 && s.status !== "todo" && s.status !== "blocked");
 	const lastStarted = startedSteps.length ? startedSteps[startedSteps.length - 1].i : 0;
+	const canRedo = editable && startedSteps.length > 0;
+
+	const existingSkus = new Set(card.parts.map((p) => p.sku));
+	const addableParts = partOptions.filter((p) => !existingSkus.has(p.sku));
+	const hasShortParts = card.parts.some(
+		(p) => p.status === "Short" || p.status === "On order",
+	);
 
 	const alert = card.blockedNote
 		? { tone: "border-warning-line bg-warning-subtle", text: card.blockedNote }
@@ -159,6 +189,7 @@ export default function JobCardDetailView({
 				reason: draft.reason,
 				hours: draft.hours,
 				foundAt: STEP_NAMES[current ?? draft.step],
+				foundBy: viewer.name,
 				date: today,
 			}),
 			`${STEP_NAMES[draft.step]} sent back for redo. It and the steps after it are reopened.`,
@@ -195,21 +226,53 @@ export default function JobCardDetailView({
 	const saveDetails = (details: JobCardDetails) =>
 		run(updateJobCardAction(card.id, details), "Job card details saved.");
 
-	const reserve = async () => {
-		const result = await reservePartsAction(card.id);
+	const savePart = async (part: AddJobCardPart) => {
+		const result = await addJobCardPartAction(card.id, part);
 		if (!result.ok) {
 			toast.error(result.message);
 			return;
 		}
+		close();
 		toast.success(
 			result.data.short
-				? "Reserved what's in stock. Some parts are still short."
-				: "All parts are reserved. Cutting can start.",
+				? "Part added. Some stock is short and has been flagged for procurement."
+				: "Part added and reserved from stock.",
 		);
 	};
 
-	const pick = (sku: string, name: string) =>
-		run(pickPartAction(card.id, sku), `${name} picked and taken out of stock.`);
+	const reserve = async () => {
+		if (reserving) return;
+		setReserving(true);
+		try {
+			const result = await reservePartsAction(card.id);
+			if (!result.ok) {
+				toast.error(result.message);
+				return;
+			}
+			toast.success(
+				result.data.short
+					? "Reserved what's in stock. Some parts are still short."
+					: "All parts are reserved. Cutting can start.",
+			);
+		} finally {
+			setReserving(false);
+		}
+	};
+
+	const pick = async (sku: string, name: string) => {
+		if (pickingSku) return;
+		setPickingSku(sku);
+		try {
+			const result = await pickPartAction(card.id, sku);
+			if (!result.ok) {
+				toast.error(result.message);
+				return;
+			}
+			toast.success(`${name} picked and taken out of stock.`);
+		} finally {
+			setPickingSku(null);
+		}
+	};
 
 	return (
 		<>
@@ -241,7 +304,7 @@ export default function JobCardDetailView({
 							{viewer.canEdit && (
 								<>
 									<MenuItem
-										disabled={!editable}
+										disabled={!canRedo}
 										onSelect={() =>
 											setDrawer({ kind: "redo", step: lastStarted })
 										}
@@ -279,17 +342,11 @@ export default function JobCardDetailView({
 										Edit details and booking
 									</MenuItem>
 									<MenuItem
-										disabled={
-											!open ||
-											!card.parts.some(
-												(p) =>
-													p.status === "Short" || p.status === "On order",
-											)
-										}
+										disabled={!open || reserving || !hasShortParts}
 										onSelect={reserve}
 									>
 										<PackageSearch aria-hidden="true" />
-										Reserve parts from stock
+										{reserving ? "Reserving parts…" : "Reserve parts from stock"}
 									</MenuItem>
 								</>
 							)}
@@ -339,6 +396,12 @@ export default function JobCardDetailView({
 								<Button
 									size="sm"
 									className="print:hidden"
+									disabled={!canRedo}
+									title={
+										canRedo
+											? undefined
+											: "Log time on a step before recording a redo"
+									}
 									onClick={() => setDrawer({ kind: "redo", step: lastStarted })}
 								>
 									<RotateCcw />
@@ -483,8 +546,8 @@ export default function JobCardDetailView({
 										</td>
 									</tr>
 								)}
-								{card.build.map((item) => (
-									<tr key={item.name}>
+								{card.build.map((item, idx) => (
+									<tr key={`${item.name}-${idx}`}>
 										<td>
 											<span className="flex items-center gap-3">
 												<FurnitureIcon kind={item.kind} />
@@ -524,6 +587,16 @@ export default function JobCardDetailView({
 							<span className="text-small text-fg-tertiary">
 								Reserved from stock when the job card was started
 							</span>
+							{editable && addableParts.length > 0 && (
+								<Button
+									size="sm"
+									className="print:hidden"
+									onClick={() => setDrawer({ kind: "addPart" })}
+								>
+									<PackagePlus />
+									Add part
+								</Button>
+							)}
 						</CardHeader>
 						<Table>
 							<thead>
@@ -558,7 +631,7 @@ export default function JobCardDetailView({
 											<span className="flex flex-col">
 												<span className="font-bold text-fg">{p.name}</span>
 												<span className="text-small text-fg-tertiary">
-													{p.spec}
+													{p.spec || p.sku}
 												</span>
 											</span>
 										</td>
@@ -574,6 +647,7 @@ export default function JobCardDetailView({
 													<IconButton
 														aria-label={`Mark ${p.name.toLowerCase()} picked`}
 														title="Mark picked"
+														disabled={pickingSku !== null}
 														onClick={() => pick(p.sku, p.name)}
 													>
 														<PackageCheck aria-hidden="true" />
@@ -585,14 +659,28 @@ export default function JobCardDetailView({
 								))}
 							</tbody>
 						</Table>
-						{card.parts.some(
-							(p) => p.status === "Short" || p.status === "On order",
-						) && (
-							<p className="border-t border-line px-5 py-3 text-small text-fg-tertiary">
-								Short parts are ordered on{" "}
-								<Link href="/purchase-orders">purchase orders</Link> by procurement.
-								Once they arrive, use “Reserve parts from stock” in the ⋯ menu.
-							</p>
+						{hasShortParts && (
+							<div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 text-small text-fg-tertiary print:hidden">
+								<p className="min-w-0 flex-1">
+									Short parts are ordered on{" "}
+									{viewer.canViewPOs ? (
+										<Link href="/purchase-orders">purchase orders</Link>
+									) : (
+										"purchase orders"
+									)}{" "}
+									by procurement. Linked deliveries auto-reserve here; for other
+									stock arrivals, use “Reserve parts from stock” in the ⋯ menu.
+								</p>
+								{viewer.canCreatePO && open && (
+									<LinkButton
+										size="sm"
+										href={`/purchase-orders/new?jobCard=${encodeURIComponent(card.id)}`}
+									>
+										<ShoppingCart />
+										Raise PO
+									</LinkButton>
+								)}
+							</div>
 						)}
 					</Card>
 				</div>
@@ -643,6 +731,7 @@ export default function JobCardDetailView({
 												<span className="text-small text-fg-tertiary">
 													{shortDate(r.date)} · found at{" "}
 													{r.foundAt.toLowerCase()}
+													{r.foundBy ? ` by ${r.foundBy}` : ""}
 												</span>
 												{r.photos.length > 0 && (
 													<span className="mt-1.5 flex flex-wrap gap-1.5">
@@ -717,6 +806,40 @@ export default function JobCardDetailView({
 							</div>
 						)}
 					</Card>
+
+					{viewer.canViewPOs && linkedOrders.length > 0 && (
+						<Card aria-labelledby="linked-pos-title" className="gap-1">
+							<h2 id="linked-pos-title" className="mb-1">
+								Linked purchase orders
+							</h2>
+							<ul className="flex flex-col">
+								{linkedOrders.map((po) => (
+									<li
+										key={po.number}
+										className="flex items-center justify-between gap-3 border-t border-line py-2.5 first:border-t-0"
+									>
+										<span className="flex min-w-0 flex-col">
+											<Link
+												href={`/purchase-orders?search=${encodeURIComponent(po.number)}`}
+												className="font-bold text-fg no-underline hover:underline"
+											>
+												{po.number}
+											</Link>
+											<span className="text-small text-fg-tertiary">
+												{po.supplier}
+												{po.expected
+													? ` · expected ${shortDate(po.expected)}`
+													: ""}
+											</span>
+										</span>
+										<StatusBadge tone={PO_STATUS[po.status].tone}>
+											{PO_STATUS[po.status].label}
+										</StatusBadge>
+									</li>
+								))}
+							</ul>
+						</Card>
+					)}
 				</aside>
 			</div>
 
@@ -766,6 +889,14 @@ export default function JobCardDetailView({
 					userName={viewer.name}
 					today={today}
 					onSave={saveDelivery}
+					onClose={close}
+				/>
+			)}
+			{drawer?.kind === "addPart" && (
+				<AddJobCardPartDrawer
+					card={card}
+					parts={addableParts}
+					onSave={savePart}
 					onClose={close}
 				/>
 			)}

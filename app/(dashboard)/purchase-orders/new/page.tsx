@@ -14,17 +14,18 @@ export const metadata: Metadata = {
 export default async function NewPurchaseOrderPage({
 	searchParams,
 }: {
-	searchParams: Promise<{ supplier?: string }>;
+	searchParams: Promise<{ supplier?: string; jobCard?: string }>;
 }) {
 	const user = await requirePermission("purchase_orders.edit");
-	const [{ supplier }, orders, inventory, catalog, settings, openJobCards] = await Promise.all([
-		searchParams,
-		getPurchaseOrders(),
-		getInventory(),
-		getSupplierCatalog(),
-		getCompanyConfig(),
-		getOpenJobCardOptions(),
-	]);
+	const [{ supplier, jobCard }, orders, inventory, catalog, settings, openJobCards] =
+		await Promise.all([
+			searchParams,
+			getPurchaseOrders(),
+			getInventory(),
+			getSupplierCatalog(),
+			getCompanyConfig(),
+			getOpenJobCardOptions(),
+		]);
 	const poApprovalLimit = settings.tax.poApprovalLimit;
 	return (
 		<PageWrapper>
@@ -38,6 +39,7 @@ export default async function NewPurchaseOrderPage({
 				approvalLimit={poApprovalLimit}
 				addresses={settings.addresses}
 				initialSupplierId={supplier}
+				initialJobCard={jobCard}
 			/>
 		</PageWrapper>
 	);

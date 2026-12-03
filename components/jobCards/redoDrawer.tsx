@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import dayjs from "dayjs";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -33,6 +34,7 @@ type Values = {
 export type RedoDraft = {
 	step: number;
 	foundAt: string;
+	foundBy: string;
 	reason: string;
 	hours: number;
 	date: string;
@@ -59,6 +61,7 @@ export default function RedoDrawer({
 	onSave: (draft: RedoDraft) => void | Promise<void>;
 	onClose: () => void;
 }) {
+	const [submitting, setSubmitting] = useState(false);
 	const methods = useForm<Values>({ mode: "onTouched" });
 
 	// Only a step that has been started can go back, and delivery is handled by Record delivery
@@ -140,7 +143,9 @@ export default function RedoDrawer({
 		<Drawer
 			title="Record a redo"
 			description={`${card.id} · ${card.client} · before delivery`}
-			onClose={onClose}
+			onClose={() => {
+				if (!submitting) onClose();
+			}}
 		>
 			<p className="text-body text-fg-secondary">
 				Use this when work is found wrong in the workshop. The step goes back to “Redo”, and
@@ -150,6 +155,7 @@ export default function RedoDrawer({
 			<MainForm<Values>
 				methods={methods}
 				fields={fields}
+				isLoading={submitting}
 				rowPairs={[
 					["step", "foundAt"],
 					["reason", "hours"],
@@ -158,24 +164,32 @@ export default function RedoDrawer({
 				hideRequiredMarks
 				requireValidToSubmit={false}
 				onSubmit={async (v) => {
-					const uploaded = await resolveUploadedPhotos("job-cards", v.photos);
-					if (!uploaded.ok) {
-						toast.error(uploaded.message);
-						return;
+					setSubmitting(true);
+					try {
+						const uploaded = await resolveUploadedPhotos("job-cards", v.photos);
+						if (!uploaded.ok) {
+							toast.error(uploaded.message);
+							return;
+						}
+						await onSave({
+							step: Number(v.step),
+							foundAt: v.foundAt,
+							foundBy: v.foundBy.trim(),
+							reason: v.notes?.trim() ? `${v.reason}: ${v.notes.trim()}` : v.reason,
+							hours: parseHours(v.hours),
+							date: dayjs(v.date).format("YYYY-MM-DD"),
+							photos: uploaded.urls,
+						});
+					} finally {
+						setSubmitting(false);
 					}
-					await onSave({
-						step: Number(v.step),
-						foundAt: v.foundAt,
-						reason: v.notes?.trim() ? `${v.reason}: ${v.notes.trim()}` : v.reason,
-						hours: parseHours(v.hours),
-						date: dayjs(v.date).format("YYYY-MM-DD"),
-						photos: uploaded.urls,
-					});
 				}}
 				renderFooter={({ isLoading }) => (
 					<div className="flex flex-wrap items-center gap-3">
 						<span className="flex-1" />
-						<Button onClick={onClose}>Cancel</Button>
+						<Button onClick={onClose} disabled={isLoading}>
+							Cancel
+						</Button>
 						<Button type="submit" variant="primary" disabled={isLoading}>
 							{isLoading ? "Saving…" : "Record redo"}
 						</Button>

@@ -20,15 +20,19 @@ export default function FurnitureTypesView({
 	catalog,
 	otherCosts,
 	access,
+	initialTypeId,
 }: {
 	catalog: FurnitureCatalog;
 	otherCosts: OtherCostOption[];
 	access: FurnitureAccess;
+	initialTypeId?: string;
 }) {
 	const { categories, types, templates, inventory, rates } = catalog;
 	const groups = groupTypes(types, categories);
 	const first = groups[0]?.types[0]?.id ?? "";
-	const [picked, setPicked] = useState(first);
+	const [picked, setPicked] = useState(
+		initialTypeId && types.some((t) => t.id === initialTypeId) ? initialTypeId : first,
+	);
 
 	// Fall back to the first type when the picked one is gone (deleted, or hidden by RLS)
 	const selected = types.find((t) => t.id === picked) ?? types.find((t) => t.id === first);
